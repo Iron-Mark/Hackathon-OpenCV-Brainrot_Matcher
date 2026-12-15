@@ -2,6 +2,9 @@
   "name": "brainrot-matcher-frontend",
   "private": true,
   "version": "0.1.0",
+  "engines": {
+    "node": "26.x"
+  },
   "scripts": {
     "dev": "next dev --port 3000",
     "build": "next build",
@@ -20,7 +23,7 @@
     "zod": "^4.5.2"
   },
   "devDependencies": {
-    "@types/node": "^22.18.0",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.1.12",
     "@types/react-dom": "^19.1.9",
     "typescript": "^5.9.2"
