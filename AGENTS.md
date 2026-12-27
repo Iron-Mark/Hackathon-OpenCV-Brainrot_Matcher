@@ -5,7 +5,7 @@
 - Follow root `C:\Codes Local\AGENTS.md` first, then this file. Defer to `frontend/AGENTS.md` when editing inside `frontend/`.
 
 ## Project Layout
-- `backend/` — Python 3.11/3.12 FastAPI + OpenCV headless + NumPy + Pillow + pytest (`.venv`)
+- `backend/` — Python 3.11/3.12 FastAPI + OpenCV headless + NumPy + pytest (`.venv`)
 - `frontend/` — Next.js 16 + React 19 (npm, `frontend/AGENTS.md`)
 - `infra/` — `Dockerfile.backend`, `Dockerfile.frontend`, `docker-compose.yml`
 - `.dockerignore` — excludes build caches, `.venv`, `node_modules`, and `.env*` secrets
