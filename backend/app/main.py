@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import io
 import os
 import secrets
+import struct
 import time
 from typing import Annotated
 
@@ -10,7 +10,6 @@ import cv2
 import numpy as np
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from PIL import Image, UnidentifiedImageError
 
 from app import vision, weights
 
@@ -60,12 +59,100 @@ def _require_api_token(authorization: str | None) -> None:
         )
 
 
+_JPEG_SOF_MARKERS = frozenset(
+    {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+)
+_MAX_JPEG_SEGMENTS = 512
+
+
+def _inspect_jpeg(payload: bytes) -> tuple[str, int, int]:
+    pos = 2
+    for _ in range(_MAX_JPEG_SEGMENTS):
+        if pos >= len(payload) or payload[pos] != 0xFF:
+            raise ValueError("Invalid JPEG marker")
+        while pos < len(payload) and payload[pos] == 0xFF:
+            pos += 1
+        if pos >= len(payload):
+            raise ValueError("Truncated JPEG marker")
+        marker = payload[pos]
+        pos += 1
+        if marker == 0xD8 or marker == 0x01 or 0xD0 <= marker <= 0xD7:
+            continue
+        if marker in (0xD9, 0xDA):
+            raise ValueError("JPEG missing SOF marker")
+        if pos + 2 > len(payload):
+            raise ValueError("Truncated JPEG segment")
+        seg_len = struct.unpack(">H", payload[pos : pos + 2])[0]
+        if seg_len < 2 or pos + seg_len > len(payload):
+            raise ValueError("Invalid JPEG segment length")
+        if marker in _JPEG_SOF_MARKERS:
+            if seg_len < 7:
+                raise ValueError("Truncated JPEG SOF segment")
+            height, width = struct.unpack(">HH", payload[pos + 3 : pos + 7])
+            return "JPEG", width, height
+        pos += seg_len
+    raise ValueError("JPEG exceeded marker limit")
+
+
+def _inspect_webp(payload: bytes) -> tuple[str, int, int]:
+    chunk = payload[12:16]
+    if chunk == b"VP8X" and len(payload) >= 30:
+        width = 1 + int.from_bytes(payload[24:27], "little")
+        height = 1 + int.from_bytes(payload[27:30], "little")
+        return "WEBP", width, height
+    if chunk == b"VP8L" and len(payload) >= 25 and payload[20] == 0x2F:
+        bits = struct.unpack("<I", payload[21:25])[0]
+        return "WEBP", (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+    if chunk == b"VP8 " and len(payload) >= 30 and payload[23:26] == b"\x9d\x01\x2a":
+        raw_w, raw_h = struct.unpack("<HH", payload[26:30])
+        return "WEBP", raw_w & 0x3FFF, raw_h & 0x3FFF
+    raise ValueError("Invalid WEBP header")
+
+
+def _inspect_image_header(payload: bytes) -> tuple[str, int, int]:
+    """Read image format and pixel dimensions from container headers without decoding."""
+    if payload[:8] == b"\x89PNG\r\n\x1a\n":
+        if len(payload) < 24 or payload[12:16] != b"IHDR":
+            raise ValueError("Invalid PNG header")
+        width, height = struct.unpack(">II", payload[16:24])
+        return "PNG", width, height
+
+    if payload[:2] == b"BM":
+        if len(payload) < 26:
+            raise ValueError("Truncated BMP header")
+        dib_size = struct.unpack("<I", payload[14:18])[0]
+        if dib_size == 12:
+            width, height = struct.unpack("<HH", payload[18:22])
+            return "BMP", width, height
+        if dib_size >= 40:
+            raw_w, raw_h = struct.unpack("<ii", payload[18:26])
+            if raw_w <= 0 or raw_h == 0:
+                raise ValueError("Invalid BMP dimensions")
+            return "BMP", raw_w, abs(raw_h)
+        raise ValueError("Invalid BMP DIB header")
+
+    if len(payload) >= 16 and payload[:4] == b"RIFF" and payload[8:12] == b"WEBP":
+        return _inspect_webp(payload)
+
+    if len(payload) >= 4 and payload[:2] == b"\xff\xd8":
+        return _inspect_jpeg(payload)
+
+    if (
+        payload[:6] in (b"GIF87a", b"GIF89a")
+        or payload[:4] in (b"II*\x00", b"MM\x00*")
+        or payload[:4] == b"\x00\x00\x01\x00"
+        or (len(payload) >= 12 and payload[4:8] == b"ftyp")
+        or b"<svg" in payload[:512].lower()
+    ):
+        return "UNSUPPORTED", 0, 0
+
+    raise ValueError("Unrecognized image header")
+
+
 def _image_dimensions(payload: bytes) -> tuple[int, int]:
     try:
-        with Image.open(io.BytesIO(payload)) as source:
-            width, height = source.size
-            image_format = source.format
-    except (Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError) as exc:
+        image_format, width, height = _inspect_image_header(payload)
+    except (OSError, ValueError, struct.error) as exc:
         raise HTTPException(400, "Could not inspect image") from exc
 
     if image_format not in ALLOWED_FORMATS:

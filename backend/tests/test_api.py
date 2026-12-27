@@ -167,3 +167,97 @@ def test_cors_only_allows_configured_origin() -> None:
         headers={"Origin": "https://attacker.example", **preflight},
     )
     assert "access-control-allow-origin" not in untrusted.headers
+
+
+def _encoded_image(ext: str, width: int = 48, height: int = 32) -> bytes:
+    img = np.zeros((height, width, 3), dtype=np.uint8)
+    img[:] = (40, 40, 40)
+    ok, buf = cv2.imencode(ext, img)
+    assert ok
+    return buf.tobytes()
+
+
+@pytest.mark.parametrize(
+    ("filename", "ext", "mime"),
+    [
+        ("dot.jpg", ".jpg", "image/jpeg"),
+        ("dot.bmp", ".bmp", "image/bmp"),
+        ("dot.webp", ".webp", "image/webp"),
+    ],
+)
+def test_supported_non_png_formats_process(filename: str, ext: str, mime: str) -> None:
+    res = client.post(
+        "/v1/process",
+        files={"file": (filename, _encoded_image(ext), mime)},
+        data={"pipeline": "grayscale"},
+        headers=AUTH,
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["width"] == 48
+    assert body["height"] == 32
+
+
+@pytest.mark.parametrize(
+    ("filename", "payload", "mime"),
+    [
+        (
+            "bomb.jpg",
+            b"\xff\xd8\xff\xc0" + struct.pack(">HBHH", 11, 8, 5000, 5000) + b"\x03\x01\x11\x00\xff\xd9",
+            "image/jpeg",
+        ),
+        (
+            "bomb.bmp",
+            b"BM" + struct.pack("<IHHI", 54, 0, 0, 54) + struct.pack("<IiiHH", 40, 5000, 5000, 1, 24) + b"\x00" * 24,
+            "image/bmp",
+        ),
+        (
+            "bomb.webp",
+            b"RIFF"
+            + struct.pack("<I", 22)
+            + b"WEBP"
+            + b"VP8X"
+            + struct.pack("<I", 10)
+            + b"\x00\x00\x00\x00"
+            + (4999).to_bytes(3, "little")
+            + (4999).to_bytes(3, "little"),
+            "image/webp",
+        ),
+    ],
+)
+def test_rejects_oversized_headers_before_opencv(
+    monkeypatch: pytest.MonkeyPatch, filename: str, payload: bytes, mime: str
+) -> None:
+    def unexpected_decode(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("cv2.imdecode must not run for oversized headers")
+
+    monkeypatch.setattr(cv2, "imdecode", unexpected_decode)
+    res = client.post(
+        "/v1/process",
+        files={"file": (filename, payload, mime)},
+        data={"pipeline": "grayscale"},
+        headers=AUTH,
+    )
+    assert res.status_code == 413
+
+
+def test_rejects_unsupported_format() -> None:
+    gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
+    res = client.post(
+        "/v1/process",
+        files={"file": ("anim.gif", gif, "image/gif")},
+        data={"pipeline": "grayscale"},
+        headers=AUTH,
+    )
+    assert res.status_code == 415
+
+
+@pytest.mark.parametrize("payload", [b"not an image", b"\x89PNG\r\n\x1a\n\x00\x00\x00"])
+def test_rejects_corrupt_or_truncated_image(payload: bytes) -> None:
+    res = client.post(
+        "/v1/process",
+        files={"file": ("bad.png", payload, "image/png")},
+        data={"pipeline": "grayscale"},
+        headers=AUTH,
+    )
+    assert res.status_code == 400
