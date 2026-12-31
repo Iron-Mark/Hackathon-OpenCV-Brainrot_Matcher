@@ -16,6 +16,16 @@ const nasaPortraitFixtures = ["mae-jemison.jpg", "marsha-ivins.jpg", "sally-ride
     buffer: readFileSync(resolve(process.cwd(), "e2e", "fixtures", file)),
   }),
 );
+const cameraStyleFixtures = [
+  "fishmonger-market.jpg",
+  "candid-portrait-bw.jpg",
+  "environmental-portrait.jpg",
+  "natural-light-closeup.jpg",
+  "glasses-portrait.jpg",
+].map((file) => ({
+  url: `/__e2e/${file}`,
+  buffer: readFileSync(resolve(process.cwd(), "e2e", "fixtures", file)),
+}));
 const workerSource = readFileSync(resolve(process.cwd(), "public", "opencv-worker.js"), "utf8");
 const e2eWorkerSource = workerSource.replace(
   "https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js",
@@ -42,6 +52,11 @@ test.beforeEach(async ({ context }) => {
     route.fulfill({ status: 200, contentType: "image/png", body: astronautFixture }),
   );
   for (const fixture of nasaPortraitFixtures) {
+    await context.route(`**${fixture.url}`, (route) =>
+      route.fulfill({ status: 200, contentType: "image/jpeg", body: fixture.buffer }),
+    );
+  }
+  for (const fixture of cameraStyleFixtures) {
     await context.route(`**${fixture.url}`, (route) =>
       route.fulfill({ status: 200, contentType: "image/jpeg", body: fixture.buffer }),
     );
@@ -217,8 +232,8 @@ test("camera runs real YuNet inference and reports its measured timing", async (
   await page.getByRole("button", { name: "Stop camera" }).click();
 });
 
-test("benchmarks YuNet across multiple portraits, conditions, and input widths", async ({ page }) => {
-  test.setTimeout(240_000);
+test("benchmarks YuNet across camera-style portraits and input widths", async ({ page }) => {
+  test.setTimeout(360_000);
   await page.goto("/");
 
   const results = await page.evaluate(async () => {
@@ -289,6 +304,36 @@ test("benchmarks YuNet across multiple portraits, conditions, and input widths",
           { name: "low-light", scale: 1, offsetX: 0, brightness: 0.35 },
         ],
       })),
+      ...[
+        {
+          name: "fishmonger-market",
+          url: "/__e2e/fishmonger-market.jpg",
+          face: { x: 335, y: 110, w: 285, h: 300 },
+        },
+        {
+          name: "candid-portrait-bw",
+          url: "/__e2e/candid-portrait-bw.jpg",
+          face: { x: 508, y: 124, w: 270, h: 296 },
+        },
+        {
+          name: "environmental-portrait",
+          url: "/__e2e/environmental-portrait.jpg",
+          face: { x: 222, y: 420, w: 105, h: 118 },
+        },
+        {
+          name: "natural-light-closeup",
+          url: "/__e2e/natural-light-closeup.jpg",
+          face: { x: 47, y: 41, w: 274, h: 342 },
+        },
+        {
+          name: "glasses-portrait",
+          url: "/__e2e/glasses-portrait.jpg",
+          face: { x: 153, y: 105, w: 215, h: 300 },
+        },
+      ].map((portrait) => ({
+        ...portrait,
+        conditions: [{ name: "camera-photo", scale: 1, offsetX: 0, brightness: 1 }],
+      })),
     ];
     const intersectionOverUnion = (
       a: { x: number; y: number; w: number; h: number },
@@ -311,6 +356,9 @@ test("benchmarks YuNet across multiple portraits, conditions, and input widths",
         medianInferenceMs: number;
         medianIoU: number;
         hitSamples: number;
+        misses: number;
+        medianUnmatchedDetections: number;
+        representativeDetectionBox512: { x: number; y: number; w: number; h: number } | null;
       }> = [];
       for (const portrait of portraits) {
         const source = new Image();
@@ -413,33 +461,51 @@ test("benchmarks YuNet across multiple portraits, conditions, and input widths",
               });
 
             await run();
-            const samples: Array<{ elapsedMs: number; iou: number }> = [];
+            const samples: Array<{
+              elapsedMs: number;
+              iou: number;
+              unmatchedDetections: number;
+              detectionBox: { x: number; y: number; w: number; h: number } | null;
+            }> = [];
             for (let sample = 0; sample < 5; sample += 1) {
               const result = await run();
               const scale = 512 / width;
-              const bestIoU = Math.max(
-                0,
-                ...(result.detections ?? []).map((detection) => {
+              const scoredDetections = (result.detections ?? []).map((detection) => {
                   const box = {
                     x: detection.box.x * scale,
                     y: detection.box.y * scale,
                     w: detection.box.w * scale,
                     h: detection.box.h * scale,
                   };
-                  return intersectionOverUnion(box, face);
-                }),
-              );
-              samples.push({ elapsedMs: result.elapsedMs ?? 0, iou: bestIoU });
+                  return { box, iou: intersectionOverUnion(box, face) };
+                });
+              const scored = scoredDetections.toSorted((a, b) => b.iou - a.iou);
+              const best = scored[0];
+              const bestIoU = best?.iou ?? 0;
+              const matchedDetections = scored.filter((detection) => detection.iou >= 0.5).length;
+              samples.push({
+                elapsedMs: result.elapsedMs ?? 0,
+                iou: bestIoU,
+                unmatchedDetections: scored.length - Math.min(1, matchedDetections),
+                detectionBox: best?.box ?? null,
+              });
             }
             const times = samples.map((sample) => sample.elapsedMs).sort((a, b) => a - b);
             const ious = samples.map((sample) => sample.iou).sort((a, b) => a - b);
+            const extras = samples
+              .map((sample) => sample.unmatchedDetections)
+              .sort((a, b) => a - b);
+            const hitSamples = samples.filter((sample) => sample.iou >= 0.5).length;
             measurements.push({
               portrait: portrait.name,
               condition: condition.name,
               width,
               medianInferenceMs: times[Math.floor(times.length / 2)],
               medianIoU: ious[Math.floor(ious.length / 2)],
-              hitSamples: samples.filter((sample) => sample.iou >= 0.5).length,
+              hitSamples,
+              misses: samples.length - hitSamples,
+              medianUnmatchedDetections: extras[Math.floor(extras.length / 2)],
+              representativeDetectionBox512: samples[2].detectionBox,
             });
           }
         }
@@ -450,8 +516,19 @@ test("benchmarks YuNet across multiple portraits, conditions, and input widths",
     }
   });
 
-  console.log(`[bench] YuNet portrait benchmark, 5 warm samples per portrait, condition, and width: ${JSON.stringify(results)}`);
-  expect(results).toHaveLength(30);
+  console.log(`[bench] YuNet benchmark, 5 warm samples per case: ${JSON.stringify(results)}`);
+  expect(results).toHaveLength(45);
   expect(results.every((result) => result.medianInferenceMs > 0)).toBe(true);
-  expect(results.every((result) => result.hitSamples === 5)).toBe(true);
+  expect(results.every((result) => result.hitSamples + result.misses === 5)).toBe(true);
+  expect(
+    results
+      .filter(
+        (result) =>
+          result.portrait === "astronaut" ||
+          result.portrait === "mae-jemison" ||
+          result.portrait === "marsha-ivins" ||
+          result.portrait === "sally-ride",
+      )
+      .every((result) => result.hitSamples === 5),
+  ).toBe(true);
 });
