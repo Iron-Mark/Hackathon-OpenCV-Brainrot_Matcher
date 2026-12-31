@@ -9,6 +9,7 @@ const localOpenCvScript = readFileSync(
 const localYuNetModel = readFileSync(
   resolve(process.cwd(), "e2e", "fixtures", "face_detection_yunet_2023mar.onnx"),
 );
+const astronautFixture = readFileSync(resolve(process.cwd(), "e2e", "fixtures", "astronaut.png"));
 const workerSource = readFileSync(resolve(process.cwd(), "public", "opencv-worker.js"), "utf8");
 const e2eWorkerSource = workerSource.replace(
   "https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js",
@@ -25,8 +26,14 @@ test.beforeEach(async ({ context }) => {
   await context.route("**/opencv-worker.js", (route) =>
     route.fulfill({ status: 200, contentType: "application/javascript", body: e2eWorkerSource }),
   );
+  await context.route("**/__e2e/opencv-worker.js", (route) =>
+    route.fulfill({ status: 200, contentType: "application/javascript", body: e2eWorkerSource }),
+  );
   await context.route("**/__e2e/opencv.js", (route) =>
     route.fulfill({ status: 200, contentType: "application/javascript", body: localOpenCvScript }),
+  );
+  await context.route("**/__e2e/astronaut.png", (route) =>
+    route.fulfill({ status: 200, contentType: "image/png", body: astronautFixture }),
   );
   await context.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
   await context.route("**/models/nanodet", (route) =>
@@ -174,15 +181,19 @@ test("camera runs real YuNet inference and reports its measured timing", async (
       "brainrot-camera-warm-inference",
       "mark",
     ).at(-1) as PerformanceMark | undefined;
-    const detail = warmInference?.detail as { elapsedMs?: number; model?: string } | undefined;
+    const detail = warmInference?.detail as
+      | { elapsedMs?: number; frameWidth?: number; model?: string }
+      | undefined;
     return {
       firstFrameEndToEndMs: firstFrame?.duration ?? null,
       warmInferenceMs: detail?.elapsedMs ?? null,
+      frameWidth: detail?.frameWidth ?? null,
       model: detail?.model ?? null,
     };
   });
   expect(cameraTimings.firstFrameEndToEndMs).toBeGreaterThan(0);
   expect(cameraTimings.warmInferenceMs).toBeGreaterThan(0);
+  expect(cameraTimings.frameWidth).toBeLessThanOrEqual(480);
   expect(cameraTimings.model).toBe("yunet");
   expect(yuNetFixtureRequests).toBeGreaterThan(0);
   console.log(
@@ -193,4 +204,136 @@ test("camera runs real YuNet inference and reports its measured timing", async (
   );
 
   await page.getByRole("button", { name: "Stop camera" }).click();
+});
+
+test("benchmarks YuNet face detection at 640, 480, and 320 pixels", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.goto("/");
+
+  const results = await page.evaluate(async () => {
+    type FaceDetection = {
+      score: number;
+      box: { x: number; y: number; w: number; h: number };
+    };
+    type WorkerResult = {
+      id: number;
+      type: string;
+      detections?: FaceDetection[];
+      elapsedMs?: number;
+      message?: string;
+    };
+    const worker = new Worker("/__e2e/opencv-worker.js");
+    let id = 1;
+    await new Promise<void>((resolve, reject) => {
+      const timeout = window.setTimeout(() => reject(new Error("OpenCV worker did not become ready")), 30_000);
+      worker.onmessage = (event: MessageEvent<WorkerResult>) => {
+        if (event.data.type === "ready") {
+          window.clearTimeout(timeout);
+          resolve();
+        } else if (event.data.type === "error") {
+          window.clearTimeout(timeout);
+          reject(new Error(event.data.message ?? "OpenCV worker failed to initialize"));
+        }
+      };
+      worker.onerror = () => {
+        window.clearTimeout(timeout);
+        reject(new Error("OpenCV worker failed to load"));
+      };
+      worker.postMessage({ type: "init" });
+    });
+
+    const source = new Image();
+    source.src = "/__e2e/astronaut.png";
+    await source.decode();
+    // Approximate annotated visible face bounds in the 512x512 fixture.
+    const groundTruth = { x: 177, y: 61, w: 96, h: 116 };
+    const intersectionOverUnion = (
+      a: { x: number; y: number; w: number; h: number },
+      b: { x: number; y: number; w: number; h: number },
+    ) => {
+      const x1 = Math.max(a.x, b.x);
+      const y1 = Math.max(a.y, b.y);
+      const x2 = Math.min(a.x + a.w, b.x + b.w);
+      const y2 = Math.min(a.y + a.h, b.y + b.h);
+      const intersection = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+      const union = a.w * a.h + b.w * b.h - intersection;
+      return union > 0 ? intersection / union : 0;
+    };
+
+    try {
+      const measurements = [];
+      for (const width of [640, 480, 320]) {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = width;
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        if (!context) {
+          throw new Error("Could not create benchmark canvas");
+        }
+        context.drawImage(source, 0, 0, width, width);
+        const image = context.getImageData(0, 0, width, width);
+        const run = () =>
+          new Promise<WorkerResult>((resolve, reject) => {
+            const requestId = id;
+            id += 1;
+            const timeout = window.setTimeout(() => reject(new Error(`YuNet timed out at ${width}px`)), 15_000);
+            const onMessage = (event: MessageEvent<WorkerResult>) => {
+              if (event.data.id !== requestId) {
+                return;
+              }
+              worker.removeEventListener("message", onMessage);
+              window.clearTimeout(timeout);
+              if (event.data.type === "error") {
+                reject(new Error(event.data.message ?? `YuNet failed at ${width}px`));
+              } else {
+                resolve(event.data);
+              }
+            };
+            worker.addEventListener("message", onMessage);
+            const pixels = new Uint8ClampedArray(image.data);
+            worker.postMessage(
+              { id: requestId, type: "process", pipeline: "faces", width, height: width, buffer: pixels.buffer },
+              [pixels.buffer],
+            );
+          });
+
+        await run();
+        const samples = [];
+        for (let sample = 0; sample < 5; sample += 1) {
+          const result = await run();
+          const scale = 512 / width;
+          const detections = (result.detections ?? []).map((detection) => {
+            const box = {
+              x: detection.box.x * scale,
+              y: detection.box.y * scale,
+              w: detection.box.w * scale,
+              h: detection.box.h * scale,
+            };
+            return { score: detection.score, box, iou: intersectionOverUnion(box, groundTruth) };
+          });
+          const best = detections.sort((a, b) => b.iou - a.iou)[0];
+          samples.push({ elapsedMs: result.elapsedMs ?? 0, best });
+        }
+        const sortedTimes = samples.map((sample) => sample.elapsedMs).sort((a, b) => a - b);
+        const best = samples
+          .map((sample) => sample.best)
+          .filter((value) => value !== undefined)
+          .sort((a, b) => b.iou - a.iou)[0];
+        measurements.push({
+          width,
+          medianInferenceMs: sortedTimes[Math.floor(sortedTimes.length / 2)],
+          bestDetection: best ?? null,
+          hitSamples: samples.filter((sample) => sample.best && sample.best.iou >= 0.5).length,
+        });
+      }
+      return measurements;
+    } finally {
+      worker.terminate();
+    }
+  });
+
+  console.log(`[bench] YuNet single-face fixture, 5 warm samples each: ${JSON.stringify(results)}`);
+  expect(results.map((result) => result.width)).toEqual([640, 480, 320]);
+  expect(results.every((result) => result.medianInferenceMs > 0)).toBe(true);
+  expect(results.every((result) => result.hitSamples === 5)).toBe(true);
 });

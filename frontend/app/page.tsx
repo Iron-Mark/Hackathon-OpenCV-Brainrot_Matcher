@@ -34,6 +34,7 @@ const SCANS: { id: PipelineId; label: string }[] = [
   { id: "grayscale", label: "Gray" },
   { id: "blur", label: "Blur" },
 ];
+const CAMERA_MAX_EDGE = 480;
 
 export default function Page() {
   const [engine, setEngine] = useState<"off" | "loading" | "browser" | "failed">("off");
@@ -137,7 +138,7 @@ export default function Page() {
       rafRef.current = requestAnimationFrame(loop);
       return;
     }
-    const scale = Math.min(1, 640 / w);
+    const scale = Math.min(1, CAMERA_MAX_EDGE / w);
     const width = Math.round(w * scale);
     const height = Math.round(h * scale);
     if (!scratchRef.current) {
@@ -215,7 +216,11 @@ export default function Page() {
           } else if (cameraInferenceCountRef.current === 1) {
             performance.clearMarks("brainrot-camera-warm-inference");
             performance.mark("brainrot-camera-warm-inference", {
-              detail: { elapsedMs: inferenceResult.elapsedMs, model: inferenceResult.model },
+              detail: {
+                elapsedMs: inferenceResult.elapsedMs,
+                model: inferenceResult.model,
+                frameWidth: frame.width,
+              },
             });
           }
           cameraInferenceCountRef.current += 1;
