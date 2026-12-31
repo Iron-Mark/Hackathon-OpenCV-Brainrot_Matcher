@@ -10,6 +10,12 @@ const localYuNetModel = readFileSync(
   resolve(process.cwd(), "e2e", "fixtures", "face_detection_yunet_2023mar.onnx"),
 );
 const astronautFixture = readFileSync(resolve(process.cwd(), "e2e", "fixtures", "astronaut.png"));
+const nasaPortraitFixtures = ["mae-jemison.jpg", "marsha-ivins.jpg", "sally-ride.jpg"].map(
+  (file) => ({
+    url: `/__e2e/${file}`,
+    buffer: readFileSync(resolve(process.cwd(), "e2e", "fixtures", file)),
+  }),
+);
 const workerSource = readFileSync(resolve(process.cwd(), "public", "opencv-worker.js"), "utf8");
 const e2eWorkerSource = workerSource.replace(
   "https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js",
@@ -35,6 +41,11 @@ test.beforeEach(async ({ context }) => {
   await context.route("**/__e2e/astronaut.png", (route) =>
     route.fulfill({ status: 200, contentType: "image/png", body: astronautFixture }),
   );
+  for (const fixture of nasaPortraitFixtures) {
+    await context.route(`**${fixture.url}`, (route) =>
+      route.fulfill({ status: 200, contentType: "image/jpeg", body: fixture.buffer }),
+    );
+  }
   await context.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
   await context.route("**/models/nanodet", (route) =>
     route.fulfill({ status: 404, contentType: "text/plain", body: "Not needed for smoke test" }),
@@ -206,8 +217,8 @@ test("camera runs real YuNet inference and reports its measured timing", async (
   await page.getByRole("button", { name: "Stop camera" }).click();
 });
 
-test("benchmarks YuNet across face conditions and input widths", async ({ page }) => {
-  test.setTimeout(180_000);
+test("benchmarks YuNet across multiple portraits, conditions, and input widths", async ({ page }) => {
+  test.setTimeout(240_000);
   await page.goto("/");
 
   const results = await page.evaluate(async () => {
@@ -242,16 +253,42 @@ test("benchmarks YuNet across face conditions and input widths", async ({ page }
       worker.postMessage({ type: "init" });
     });
 
-    const source = new Image();
-    source.src = "/__e2e/astronaut.png";
-    await source.decode();
-    // Approximate annotated visible face bounds in the 512x512 fixture.
-    const baseFace = { x: 177, y: 61, w: 96, h: 116 };
-    const conditions = [
+    const astronautConditions = [
       { name: "reference", scale: 1, offsetX: 0, brightness: 1 },
       { name: "small", scale: 0.62, offsetX: 0, brightness: 1 },
       { name: "off-center", scale: 1, offsetX: 140, brightness: 1 },
       { name: "low-light", scale: 1, offsetX: 0, brightness: 0.35 },
+    ];
+    const portraits = [
+      {
+        name: "astronaut",
+        url: "/__e2e/astronaut.png",
+        face: { x: 177, y: 61, w: 96, h: 116 },
+        conditions: astronautConditions,
+      },
+      ...[
+        {
+          name: "mae-jemison",
+          url: "/__e2e/mae-jemison.jpg",
+          face: { x: 314, y: 298, w: 300, h: 292 },
+        },
+        {
+          name: "marsha-ivins",
+          url: "/__e2e/marsha-ivins.jpg",
+          face: { x: 318, y: 196, w: 398, h: 472 },
+        },
+        {
+          name: "sally-ride",
+          url: "/__e2e/sally-ride.jpg",
+          face: { x: 333, y: 304, w: 350, h: 380 },
+        },
+      ].map((portrait) => ({
+        ...portrait,
+        conditions: [
+          { name: "reference", scale: 1, offsetX: 0, brightness: 1 },
+          { name: "low-light", scale: 1, offsetX: 0, brightness: 0.35 },
+        ],
+      })),
     ];
     const intersectionOverUnion = (
       a: { x: number; y: number; w: number; h: number },
@@ -268,101 +305,143 @@ test("benchmarks YuNet across face conditions and input widths", async ({ page }
 
     try {
       const measurements: Array<{
+        portrait: string;
         condition: string;
         width: number;
         medianInferenceMs: number;
         medianIoU: number;
         hitSamples: number;
       }> = [];
-      for (const condition of conditions) {
-        const fixture = document.createElement("canvas");
-        fixture.width = 512;
-        fixture.height = 512;
-        const fixtureContext = fixture.getContext("2d", { willReadFrequently: true });
-        if (!fixtureContext) {
-          throw new Error("Could not create benchmark fixture canvas");
+      for (const portrait of portraits) {
+        const source = new Image();
+        source.src = portrait.url;
+        await source.decode();
+
+        const sourceFixture = document.createElement("canvas");
+        sourceFixture.width = 512;
+        sourceFixture.height = 512;
+        const sourceContext = sourceFixture.getContext("2d", { willReadFrequently: true });
+        if (!sourceContext) {
+          throw new Error(`Could not create fixture canvas for ${portrait.name}`);
         }
-        fixtureContext.fillStyle = "#888888";
-        fixtureContext.fillRect(0, 0, 512, 512);
-        const drawnSize = 512 * condition.scale;
-        const drawnX = (512 - drawnSize) / 2 + condition.offsetX;
-        const drawnY = (512 - drawnSize) / 2;
-        fixtureContext.filter = `brightness(${condition.brightness})`;
-        fixtureContext.drawImage(source, drawnX, drawnY, drawnSize, drawnSize);
-        fixtureContext.filter = "none";
-        const face = {
-          x: drawnX + baseFace.x * condition.scale,
-          y: drawnY + baseFace.y * condition.scale,
-          w: baseFace.w * condition.scale,
-          h: baseFace.h * condition.scale,
+        sourceContext.fillStyle = "#888888";
+        sourceContext.fillRect(0, 0, 512, 512);
+        const sourceScale = Math.min(512 / source.naturalWidth, 512 / source.naturalHeight);
+        const sourceWidth = source.naturalWidth * sourceScale;
+        const sourceHeight = source.naturalHeight * sourceScale;
+        const sourceX = (512 - sourceWidth) / 2;
+        const sourceY = (512 - sourceHeight) / 2;
+        sourceContext.drawImage(source, sourceX, sourceY, sourceWidth, sourceHeight);
+        const baseFace = {
+          x: sourceX + portrait.face.x * sourceScale,
+          y: sourceY + portrait.face.y * sourceScale,
+          w: portrait.face.w * sourceScale,
+          h: portrait.face.h * sourceScale,
         };
 
-        for (const width of [640, 480, 320]) {
-          const canvas = document.createElement("canvas");
-          canvas.width = width;
-          canvas.height = width;
-          const context = canvas.getContext("2d", { willReadFrequently: true });
-          if (!context) {
-            throw new Error("Could not create benchmark canvas");
+        for (const condition of portrait.conditions) {
+          const fixture = document.createElement("canvas");
+          fixture.width = 512;
+          fixture.height = 512;
+          const fixtureContext = fixture.getContext("2d", { willReadFrequently: true });
+          if (!fixtureContext) {
+            throw new Error(`Could not create benchmark fixture for ${portrait.name}`);
           }
-          context.drawImage(fixture, 0, 0, width, width);
-          const image = context.getImageData(0, 0, width, width);
-          const run = () =>
-            new Promise<WorkerResult>((resolve, reject) => {
-              const requestId = id;
-              id += 1;
-              const timeout = window.setTimeout(
-                () => reject(new Error(`YuNet timed out at ${width}px (${condition.name})`)),
-                15_000,
-              );
-              const onMessage = (event: MessageEvent<WorkerResult>) => {
-                if (event.data.id !== requestId) {
-                  return;
-                }
-                worker.removeEventListener("message", onMessage);
-                window.clearTimeout(timeout);
-                if (event.data.type === "error") {
-                  reject(new Error(event.data.message ?? `YuNet failed at ${width}px`));
-                } else {
-                  resolve(event.data);
-                }
-              };
-              worker.addEventListener("message", onMessage);
-              const pixels = new Uint8ClampedArray(image.data);
-              worker.postMessage(
-                { id: requestId, type: "process", pipeline: "faces", width, height: width, buffer: pixels.buffer },
-                [pixels.buffer],
-              );
-            });
+          fixtureContext.fillStyle = "#888888";
+          fixtureContext.fillRect(0, 0, 512, 512);
+          const drawnSize = 512 * condition.scale;
+          const drawnX = (512 - drawnSize) / 2 + condition.offsetX;
+          const drawnY = (512 - drawnSize) / 2;
+          fixtureContext.filter = `brightness(${condition.brightness})`;
+          fixtureContext.drawImage(sourceFixture, drawnX, drawnY, drawnSize, drawnSize);
+          fixtureContext.filter = "none";
+          const face = {
+            x: drawnX + baseFace.x * condition.scale,
+            y: drawnY + baseFace.y * condition.scale,
+            w: baseFace.w * condition.scale,
+            h: baseFace.h * condition.scale,
+          };
 
-          await run();
-          const samples: Array<{ elapsedMs: number; iou: number }> = [];
-          for (let sample = 0; sample < 5; sample += 1) {
-            const result = await run();
-            const scale = 512 / width;
-            const bestIoU = Math.max(
-              0,
-              ...(result.detections ?? []).map((detection) => {
-                const box = {
-                  x: detection.box.x * scale,
-                  y: detection.box.y * scale,
-                  w: detection.box.w * scale,
-                  h: detection.box.h * scale,
+          for (const width of [640, 480, 320]) {
+            const canvas = document.createElement("canvas");
+            canvas.width = width;
+            canvas.height = width;
+            const context = canvas.getContext("2d", { willReadFrequently: true });
+            if (!context) {
+              throw new Error("Could not create benchmark canvas");
+            }
+            context.drawImage(fixture, 0, 0, width, width);
+            const image = context.getImageData(0, 0, width, width);
+            const run = () =>
+              new Promise<WorkerResult>((resolve, reject) => {
+                const requestId = id;
+                id += 1;
+                const timeout = window.setTimeout(
+                  () =>
+                    reject(
+                      new Error(
+                        `YuNet timed out for ${portrait.name} at ${width}px (${condition.name})`,
+                      ),
+                    ),
+                  15_000,
+                );
+                const onMessage = (event: MessageEvent<WorkerResult>) => {
+                  if (event.data.id !== requestId) {
+                    return;
+                  }
+                  worker.removeEventListener("message", onMessage);
+                  window.clearTimeout(timeout);
+                  if (event.data.type === "error") {
+                    reject(event.data.message ?? `YuNet failed at ${width}px`);
+                  } else {
+                    resolve(event.data);
+                  }
                 };
-                return intersectionOverUnion(box, face);
-              }),
-            );
-            samples.push({ elapsedMs: result.elapsedMs ?? 0, iou: bestIoU });
+                worker.addEventListener("message", onMessage);
+                const pixels = new Uint8ClampedArray(image.data);
+                worker.postMessage(
+                  {
+                    id: requestId,
+                    type: "process",
+                    pipeline: "faces",
+                    width,
+                    height: width,
+                    buffer: pixels.buffer,
+                  },
+                  [pixels.buffer],
+                );
+              });
+
+            await run();
+            const samples: Array<{ elapsedMs: number; iou: number }> = [];
+            for (let sample = 0; sample < 5; sample += 1) {
+              const result = await run();
+              const scale = 512 / width;
+              const bestIoU = Math.max(
+                0,
+                ...(result.detections ?? []).map((detection) => {
+                  const box = {
+                    x: detection.box.x * scale,
+                    y: detection.box.y * scale,
+                    w: detection.box.w * scale,
+                    h: detection.box.h * scale,
+                  };
+                  return intersectionOverUnion(box, face);
+                }),
+              );
+              samples.push({ elapsedMs: result.elapsedMs ?? 0, iou: bestIoU });
+            }
+            const times = samples.map((sample) => sample.elapsedMs).sort((a, b) => a - b);
+            const ious = samples.map((sample) => sample.iou).sort((a, b) => a - b);
+            measurements.push({
+              portrait: portrait.name,
+              condition: condition.name,
+              width,
+              medianInferenceMs: times[Math.floor(times.length / 2)],
+              medianIoU: ious[Math.floor(ious.length / 2)],
+              hitSamples: samples.filter((sample) => sample.iou >= 0.5).length,
+            });
           }
-          const times = samples.map((sample) => sample.elapsedMs).sort((a, b) => a - b);
-          const ious = samples.map((sample) => sample.iou).sort((a, b) => a - b);
-          measurements.push({
-            condition: condition.name,
-            width,
-            medianInferenceMs: times[Math.floor(times.length / 2)],
-            medianIoU: ious[Math.floor(ious.length / 2)],
-            hitSamples: samples.filter((sample) => sample.iou >= 0.5).length,
-          });
         }
       }
       return measurements;
@@ -371,8 +450,8 @@ test("benchmarks YuNet across face conditions and input widths", async ({ page }
     }
   });
 
-  console.log(`[bench] YuNet astronaut fixture, 5 warm samples per condition and width: ${JSON.stringify(results)}`);
-  expect(results).toHaveLength(12);
+  console.log(`[bench] YuNet portrait benchmark, 5 warm samples per portrait, condition, and width: ${JSON.stringify(results)}`);
+  expect(results).toHaveLength(30);
   expect(results.every((result) => result.medianInferenceMs > 0)).toBe(true);
   expect(results.every((result) => result.hitSamples === 5)).toBe(true);
 });
