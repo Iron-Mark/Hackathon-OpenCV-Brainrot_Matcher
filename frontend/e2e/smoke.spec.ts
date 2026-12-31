@@ -208,18 +208,20 @@ test("camera runs real YuNet inference and reports its measured timing", async (
       "mark",
     ).at(-1) as PerformanceMark | undefined;
     const detail = warmInference?.detail as
-      | { elapsedMs?: number; frameWidth?: number; model?: string }
+      | { elapsedMs?: number; frameWidth?: number; frameHeight?: number; model?: string }
       | undefined;
     return {
       firstFrameEndToEndMs: firstFrame?.duration ?? null,
       warmInferenceMs: detail?.elapsedMs ?? null,
       frameWidth: detail?.frameWidth ?? null,
+      frameHeight: detail?.frameHeight ?? null,
       model: detail?.model ?? null,
     };
   });
   expect(cameraTimings.firstFrameEndToEndMs).toBeGreaterThan(0);
   expect(cameraTimings.warmInferenceMs).toBeGreaterThan(0);
-  expect(cameraTimings.frameWidth).toBeLessThanOrEqual(480);
+  expect(cameraTimings.frameWidth).toBeLessThanOrEqual(320);
+  expect(cameraTimings.frameHeight).toBeLessThanOrEqual(320);
   expect(cameraTimings.model).toBe("yunet");
   expect(yuNetFixtureRequests).toBeGreaterThan(0);
   console.log(
