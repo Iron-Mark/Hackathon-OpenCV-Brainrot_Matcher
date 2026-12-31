@@ -34,7 +34,7 @@ const SCANS: { id: PipelineId; label: string }[] = [
   { id: "grayscale", label: "Gray" },
   { id: "blur", label: "Blur" },
 ];
-const CAMERA_MAX_EDGE = 480;
+const CAMERA_MAX_EDGE = 320;
 
 export default function Page() {
   const [engine, setEngine] = useState<"off" | "loading" | "browser" | "failed">("off");
@@ -138,7 +138,7 @@ export default function Page() {
       rafRef.current = requestAnimationFrame(loop);
       return;
     }
-    const scale = Math.min(1, CAMERA_MAX_EDGE / w);
+    const scale = Math.min(1, CAMERA_MAX_EDGE / Math.max(w, h));
     const width = Math.round(w * scale);
     const height = Math.round(h * scale);
     if (!scratchRef.current) {
@@ -220,6 +220,7 @@ export default function Page() {
                 elapsedMs: inferenceResult.elapsedMs,
                 model: inferenceResult.model,
                 frameWidth: frame.width,
+                frameHeight: frame.height,
               },
             });
           }
