@@ -206,8 +206,8 @@ test("camera runs real YuNet inference and reports its measured timing", async (
   await page.getByRole("button", { name: "Stop camera" }).click();
 });
 
-test("benchmarks YuNet face detection at 640, 480, and 320 pixels", async ({ page }) => {
-  test.setTimeout(60_000);
+test("benchmarks YuNet across face conditions and input widths", async ({ page }) => {
+  test.setTimeout(180_000);
   await page.goto("/");
 
   const results = await page.evaluate(async () => {
@@ -246,7 +246,13 @@ test("benchmarks YuNet face detection at 640, 480, and 320 pixels", async ({ pag
     source.src = "/__e2e/astronaut.png";
     await source.decode();
     // Approximate annotated visible face bounds in the 512x512 fixture.
-    const groundTruth = { x: 177, y: 61, w: 96, h: 116 };
+    const baseFace = { x: 177, y: 61, w: 96, h: 116 };
+    const conditions = [
+      { name: "reference", scale: 1, offsetX: 0, brightness: 1 },
+      { name: "small", scale: 0.62, offsetX: 0, brightness: 1 },
+      { name: "off-center", scale: 1, offsetX: 140, brightness: 1 },
+      { name: "low-light", scale: 1, offsetX: 0, brightness: 0.35 },
+    ];
     const intersectionOverUnion = (
       a: { x: number; y: number; w: number; h: number },
       b: { x: number; y: number; w: number; h: number },
@@ -261,70 +267,103 @@ test("benchmarks YuNet face detection at 640, 480, and 320 pixels", async ({ pag
     };
 
     try {
-      const measurements = [];
-      for (const width of [640, 480, 320]) {
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = width;
-        const context = canvas.getContext("2d", { willReadFrequently: true });
-        if (!context) {
-          throw new Error("Could not create benchmark canvas");
+      const measurements: Array<{
+        condition: string;
+        width: number;
+        medianInferenceMs: number;
+        medianIoU: number;
+        hitSamples: number;
+      }> = [];
+      for (const condition of conditions) {
+        const fixture = document.createElement("canvas");
+        fixture.width = 512;
+        fixture.height = 512;
+        const fixtureContext = fixture.getContext("2d", { willReadFrequently: true });
+        if (!fixtureContext) {
+          throw new Error("Could not create benchmark fixture canvas");
         }
-        context.drawImage(source, 0, 0, width, width);
-        const image = context.getImageData(0, 0, width, width);
-        const run = () =>
-          new Promise<WorkerResult>((resolve, reject) => {
-            const requestId = id;
-            id += 1;
-            const timeout = window.setTimeout(() => reject(new Error(`YuNet timed out at ${width}px`)), 15_000);
-            const onMessage = (event: MessageEvent<WorkerResult>) => {
-              if (event.data.id !== requestId) {
-                return;
-              }
-              worker.removeEventListener("message", onMessage);
-              window.clearTimeout(timeout);
-              if (event.data.type === "error") {
-                reject(new Error(event.data.message ?? `YuNet failed at ${width}px`));
-              } else {
-                resolve(event.data);
-              }
-            };
-            worker.addEventListener("message", onMessage);
-            const pixels = new Uint8ClampedArray(image.data);
-            worker.postMessage(
-              { id: requestId, type: "process", pipeline: "faces", width, height: width, buffer: pixels.buffer },
-              [pixels.buffer],
-            );
-          });
+        fixtureContext.fillStyle = "#888888";
+        fixtureContext.fillRect(0, 0, 512, 512);
+        const drawnSize = 512 * condition.scale;
+        const drawnX = (512 - drawnSize) / 2 + condition.offsetX;
+        const drawnY = (512 - drawnSize) / 2;
+        fixtureContext.filter = `brightness(${condition.brightness})`;
+        fixtureContext.drawImage(source, drawnX, drawnY, drawnSize, drawnSize);
+        fixtureContext.filter = "none";
+        const face = {
+          x: drawnX + baseFace.x * condition.scale,
+          y: drawnY + baseFace.y * condition.scale,
+          w: baseFace.w * condition.scale,
+          h: baseFace.h * condition.scale,
+        };
 
-        await run();
-        const samples = [];
-        for (let sample = 0; sample < 5; sample += 1) {
-          const result = await run();
-          const scale = 512 / width;
-          const detections = (result.detections ?? []).map((detection) => {
-            const box = {
-              x: detection.box.x * scale,
-              y: detection.box.y * scale,
-              w: detection.box.w * scale,
-              h: detection.box.h * scale,
-            };
-            return { score: detection.score, box, iou: intersectionOverUnion(box, groundTruth) };
+        for (const width of [640, 480, 320]) {
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = width;
+          const context = canvas.getContext("2d", { willReadFrequently: true });
+          if (!context) {
+            throw new Error("Could not create benchmark canvas");
+          }
+          context.drawImage(fixture, 0, 0, width, width);
+          const image = context.getImageData(0, 0, width, width);
+          const run = () =>
+            new Promise<WorkerResult>((resolve, reject) => {
+              const requestId = id;
+              id += 1;
+              const timeout = window.setTimeout(
+                () => reject(new Error(`YuNet timed out at ${width}px (${condition.name})`)),
+                15_000,
+              );
+              const onMessage = (event: MessageEvent<WorkerResult>) => {
+                if (event.data.id !== requestId) {
+                  return;
+                }
+                worker.removeEventListener("message", onMessage);
+                window.clearTimeout(timeout);
+                if (event.data.type === "error") {
+                  reject(new Error(event.data.message ?? `YuNet failed at ${width}px`));
+                } else {
+                  resolve(event.data);
+                }
+              };
+              worker.addEventListener("message", onMessage);
+              const pixels = new Uint8ClampedArray(image.data);
+              worker.postMessage(
+                { id: requestId, type: "process", pipeline: "faces", width, height: width, buffer: pixels.buffer },
+                [pixels.buffer],
+              );
+            });
+
+          await run();
+          const samples: Array<{ elapsedMs: number; iou: number }> = [];
+          for (let sample = 0; sample < 5; sample += 1) {
+            const result = await run();
+            const scale = 512 / width;
+            const bestIoU = Math.max(
+              0,
+              ...(result.detections ?? []).map((detection) => {
+                const box = {
+                  x: detection.box.x * scale,
+                  y: detection.box.y * scale,
+                  w: detection.box.w * scale,
+                  h: detection.box.h * scale,
+                };
+                return intersectionOverUnion(box, face);
+              }),
+            );
+            samples.push({ elapsedMs: result.elapsedMs ?? 0, iou: bestIoU });
+          }
+          const times = samples.map((sample) => sample.elapsedMs).sort((a, b) => a - b);
+          const ious = samples.map((sample) => sample.iou).sort((a, b) => a - b);
+          measurements.push({
+            condition: condition.name,
+            width,
+            medianInferenceMs: times[Math.floor(times.length / 2)],
+            medianIoU: ious[Math.floor(ious.length / 2)],
+            hitSamples: samples.filter((sample) => sample.iou >= 0.5).length,
           });
-          const best = detections.sort((a, b) => b.iou - a.iou)[0];
-          samples.push({ elapsedMs: result.elapsedMs ?? 0, best });
         }
-        const sortedTimes = samples.map((sample) => sample.elapsedMs).sort((a, b) => a - b);
-        const best = samples
-          .map((sample) => sample.best)
-          .filter((value) => value !== undefined)
-          .sort((a, b) => b.iou - a.iou)[0];
-        measurements.push({
-          width,
-          medianInferenceMs: sortedTimes[Math.floor(sortedTimes.length / 2)],
-          bestDetection: best ?? null,
-          hitSamples: samples.filter((sample) => sample.best && sample.best.iou >= 0.5).length,
-        });
       }
       return measurements;
     } finally {
@@ -332,8 +371,8 @@ test("benchmarks YuNet face detection at 640, 480, and 320 pixels", async ({ pag
     }
   });
 
-  console.log(`[bench] YuNet single-face fixture, 5 warm samples each: ${JSON.stringify(results)}`);
-  expect(results.map((result) => result.width)).toEqual([640, 480, 320]);
+  console.log(`[bench] YuNet astronaut fixture, 5 warm samples per condition and width: ${JSON.stringify(results)}`);
+  expect(results).toHaveLength(12);
   expect(results.every((result) => result.medianInferenceMs > 0)).toBe(true);
   expect(results.every((result) => result.hitSamples === 5)).toBe(true);
 });
