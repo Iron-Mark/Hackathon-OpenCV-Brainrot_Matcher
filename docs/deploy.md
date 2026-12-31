@@ -27,6 +27,13 @@ docker run --rm -p 8000:8000 \
 
 Suggested hosts: Fly.io, Railway (Dockerfile, not Nixpacks), Cloud Run, Hugging Face Spaces (Docker). Give the container **≥ 1 GB RAM**. Keep the service private when the host supports it. If it must be public, configure a strong `BACKEND_API_TOKEN`, pass it only from a trusted server, and set `BACKEND_CORS_ORIGINS` to exact origins. The process route rejects compressed uploads above 8 MB or decoded images above 2,073,600 pixels.
 
+`GET /health` is liveness; `GET /ready` returns 200 only when the API token is
+configured. Readiness intentionally does not wait for models because model
+downloads are lazy and happen on the first request that needs one. Compose uses
+`/ready` as its backend healthcheck. `GET /metrics` exposes process-local
+request/concurrency and model-load diagnostic counters; see [the API
+contract](api.md#get-ready) for details.
+
 ## Local
 
 ```bash

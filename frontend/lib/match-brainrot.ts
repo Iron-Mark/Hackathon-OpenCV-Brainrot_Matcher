@@ -447,7 +447,6 @@ function queryLook(imageData: ImageData, isolation: Isolation): QueryLook {
   const clothes: Partial<Record<ColorFamily, number>> = {};
   const hair: Partial<Record<ColorFamily, number>> = {};
   const buckets = new Float32Array(18);
-  let kept = 0;
   let sat = 0;
   let colorful = 0;
   const step = Math.max(4, Math.floor((width * height) / 5000) * 4);
@@ -463,7 +462,6 @@ function queryLook(imageData: ImageData, isolation: Isolation): QueryLook {
     if (isSkin(h, s, v) && zone !== "hair") {
       continue;
     }
-    kept += 1;
     const family = colorFamily(h, s, v);
     const weight = 0.35 + s;
     if (zone === "hair" && family) {

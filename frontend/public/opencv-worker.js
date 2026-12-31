@@ -5,10 +5,16 @@ const OPENCV_JS_SRC =
 let cv = null;
 let detector = null;
 
+function moduleWithoutThenable(raw) {
+  const ready = Object.create(raw);
+  Object.defineProperty(ready, "then", { value: undefined });
+  return ready;
+}
+
 function unwrapCv(raw) {
   return new Promise((resolve, reject) => {
     if (raw && raw.Mat) {
-      resolve(raw);
+      resolve(moduleWithoutThenable(raw));
       return;
     }
     if (!raw) {
@@ -18,7 +24,7 @@ function unwrapCv(raw) {
     const timer = setTimeout(() => reject(new Error("OpenCV.js runtime timed out")), 30000);
     raw.onRuntimeInitialized = () => {
       clearTimeout(timer);
-      resolve(raw);
+      resolve(moduleWithoutThenable(raw));
     };
   });
 }

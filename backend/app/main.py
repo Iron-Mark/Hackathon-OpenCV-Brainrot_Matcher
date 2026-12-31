@@ -3,13 +3,15 @@ from __future__ import annotations
 import os
 import secrets
 import struct
+import threading
 import time
 from typing import Annotated
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 
 from app import vision, weights
 
@@ -26,6 +28,27 @@ PIPELINES = (
 )
 
 app = FastAPI(title="opencv-cloud", version="0.1.0")
+
+_METRICS_LOCK = threading.Lock()
+_REQUEST_METRICS: dict[str, object] = {
+    "total": 0,
+    "in_flight": 0,
+    "max_in_flight": 0,
+    "duration_ms_total": 0.0,
+    "duration_ms_max": 0.0,
+    "status_classes": {},
+}
+_MODEL_LOAD_METRICS: dict[str, dict[str, float | int]] = {
+    name: {
+        "attempts": 0,
+        "failures": 0,
+        "in_flight": 0,
+        "max_in_flight": 0,
+        "duration_ms_total": 0.0,
+        "duration_ms_max": 0.0,
+    }
+    for name in weights.MODELS
+}
 
 
 def _cors_origins() -> list[str]:
@@ -44,6 +67,80 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+
+@app.middleware("http")
+async def track_requests(request: Request, call_next):
+    started = time.perf_counter()
+    with _METRICS_LOCK:
+        _REQUEST_METRICS["in_flight"] += 1
+        _REQUEST_METRICS["max_in_flight"] = max(
+            _REQUEST_METRICS["max_in_flight"], _REQUEST_METRICS["in_flight"]
+        )
+
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        status_class = f"{status_code // 100}xx"
+        with _METRICS_LOCK:
+            _REQUEST_METRICS["total"] += 1
+            _REQUEST_METRICS["in_flight"] -= 1
+            _REQUEST_METRICS["duration_ms_total"] += elapsed_ms
+            _REQUEST_METRICS["duration_ms_max"] = max(_REQUEST_METRICS["duration_ms_max"], elapsed_ms)
+            status_classes = _REQUEST_METRICS["status_classes"]
+            status_classes[status_class] = status_classes.get(status_class, 0) + 1
+
+
+def _record_model_load(name: str, started: float, *, failed: bool) -> None:
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    with _METRICS_LOCK:
+        metric = _MODEL_LOAD_METRICS[name]
+        metric["attempts"] += 1
+        metric["failures"] += int(failed)
+        metric["in_flight"] -= 1
+        metric["duration_ms_total"] += elapsed_ms
+        metric["duration_ms_max"] = max(metric["duration_ms_max"], elapsed_ms)
+
+
+def _load_model(name: str) -> None:
+    started = time.perf_counter()
+    with _METRICS_LOCK:
+        metric = _MODEL_LOAD_METRICS[name]
+        metric["in_flight"] += 1
+        metric["max_in_flight"] = max(metric["max_in_flight"], metric["in_flight"])
+
+    failed = True
+    try:
+        weights.download_model(name)
+        failed = False
+    finally:
+        _record_model_load(name, started, failed=failed)
+
+
+def _metrics_snapshot() -> dict:
+    with _METRICS_LOCK:
+        return {
+            "requests": {
+                "total": _REQUEST_METRICS["total"],
+                "in_flight": _REQUEST_METRICS["in_flight"],
+                "max_in_flight": _REQUEST_METRICS["max_in_flight"],
+                "duration_ms_total": round(_REQUEST_METRICS["duration_ms_total"], 2),
+                "duration_ms_max": round(_REQUEST_METRICS["duration_ms_max"], 2),
+                "status_classes": dict(_REQUEST_METRICS["status_classes"]),
+            },
+            "model_loads": {
+                name: {
+                    **metric,
+                    "duration_ms_total": round(metric["duration_ms_total"], 2),
+                    "duration_ms_max": round(metric["duration_ms_max"], 2),
+                }
+                for name, metric in _MODEL_LOAD_METRICS.items()
+            },
+        }
 
 
 def _require_api_token(authorization: str | None) -> None:
@@ -162,39 +259,7 @@ def _image_dimensions(payload: bytes) -> tuple[int, int]:
     return width, height
 
 
-@app.get("/health")
-def health() -> dict:
-    return {
-        "ok": True,
-        "service": "opencv-cloud-backend",
-        "opencv": cv2.__version__,
-        "models": weights.status(),
-    }
-
-
-@app.get("/v1/pipelines")
-def list_pipelines() -> dict:
-    return {"pipelines": list(PIPELINES)}
-
-
-@app.post("/v1/process")
-async def process(
-    file: Annotated[UploadFile, File()],
-    pipeline: Annotated[str, Form()] = "faces",
-    authorization: Annotated[str | None, Header()] = None,
-) -> dict:
-    _require_api_token(authorization)
-    pipeline = pipeline.strip().lower()
-    known = {item["id"]: item for item in PIPELINES}
-    if pipeline not in known:
-        raise HTTPException(400, f"Unknown pipeline '{pipeline}'")
-
-    payload = await file.read(MAX_BYTES + 1)
-    if not payload:
-        raise HTTPException(400, "Empty file")
-    if len(payload) > MAX_BYTES:
-        raise HTTPException(413, "Image exceeds 8 MB")
-
+def _process_image(payload: bytes, pipeline: str, model_name: str | None) -> dict:
     expected_width, expected_height = _image_dimensions(payload)
     array = np.frombuffer(payload, dtype=np.uint8)
     image = cv2.imdecode(array, cv2.IMREAD_COLOR)
@@ -204,11 +269,9 @@ async def process(
     if width != expected_width or height != expected_height or width * height > MAX_PIXELS:
         raise HTTPException(413, "Decoded image dimensions are unsafe")
 
-    spec = known[pipeline]
-    model_name = spec["needs_model"]
     if model_name and not weights.is_ready(model_name):
         try:
-            weights.download_model(model_name)
+            _load_model(model_name)
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(
                 503,
@@ -237,3 +300,58 @@ async def process(
         "image": vision.to_data_url(result),
         "detections": detections,
     }
+
+
+@app.get("/health")
+def health() -> dict:
+    return {
+        "ok": True,
+        "service": "opencv-cloud-backend",
+        "opencv": cv2.__version__,
+        "models": weights.status(),
+    }
+
+
+@app.get("/ready")
+def readiness() -> dict:
+    if len(os.getenv("BACKEND_API_TOKEN", "")) < 32:
+        raise HTTPException(503, "BACKEND_API_TOKEN must contain at least 32 characters")
+    return {
+        "ready": True,
+        "service": "opencv-cloud-backend",
+        "model_loading": "lazy",
+        "models": weights.status(),
+    }
+
+
+@app.get("/metrics")
+def metrics() -> dict:
+    return _metrics_snapshot()
+
+
+@app.get("/v1/pipelines")
+def list_pipelines() -> dict:
+    return {"pipelines": list(PIPELINES)}
+
+
+@app.post("/v1/process")
+async def process(
+    file: Annotated[UploadFile, File()],
+    pipeline: Annotated[str, Form()] = "faces",
+    authorization: Annotated[str | None, Header()] = None,
+) -> dict:
+    _require_api_token(authorization)
+    pipeline = pipeline.strip().lower()
+    known = {item["id"]: item for item in PIPELINES}
+    if pipeline not in known:
+        raise HTTPException(400, f"Unknown pipeline '{pipeline}'")
+
+    payload = await file.read(MAX_BYTES + 1)
+    if not payload:
+        raise HTTPException(400, "Empty file")
+    if len(payload) > MAX_BYTES:
+        raise HTTPException(413, "Image exceeds 8 MB")
+
+    spec = known[pipeline]
+    model_name = spec["needs_model"]
+    return await run_in_threadpool(_process_image, payload, pipeline, model_name)

@@ -19,7 +19,8 @@ Bare curl to the AI routes is rejected. Analyze and the free sticker do not call
 
 ## `GET /health`
 
-Liveness plus OpenCV and model status.
+Liveness plus OpenCV and model status. This endpoint remains successful while
+optional models are absent.
 
 ```json
 {
@@ -32,6 +33,35 @@ Liveness plus OpenCV and model status.
   }
 }
 ```
+
+## `GET /ready`
+
+Readiness requires `BACKEND_API_TOKEN` to be configured with at least 32
+characters. It does **not** require model files to be present: models download
+the first time a model-backed request needs them, so a ready service may still
+return `503` for a model request if that download fails.
+
+```json
+{
+  "ready": true,
+  "service": "opencv-cloud-backend",
+  "model_loading": "lazy",
+  "models": {
+    "yunet": { "ready": false, "path": "weights/face_detection_yunet_2023mar.onnx" },
+    "yolox": { "ready": false, "path": "weights/object_detection_yolox_2022nov.onnx" }
+  }
+}
+```
+
+## `GET /metrics`
+
+Returns process-local counters (reset on restart): completed requests,
+currently/max concurrently active HTTP requests, aggregate/max request duration,
+status classes, and per-model load attempts, failures, in-flight/max in-flight
+loads, and aggregate/max load duration. Request concurrency includes time spent
+in the worker threadpool; model-load timing includes waiting for the
+per-model download lock. These are diagnostic JSON metrics, not a Prometheus
+endpoint.
 
 ## `GET /v1/pipelines`
 
