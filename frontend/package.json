@@ -9,6 +9,9 @@
     "dev": "next dev --port 3000",
     "build": "next build",
     "start": "next start --port 3000",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test:e2e": "playwright test",
     "test:ai-guard": "node --experimental-strip-types scripts/test-ai-guard.mjs",
     "eval:looks": "node scripts/test-looks.mjs",
     "eval:match": "node scripts/eval-match.mjs",
@@ -23,9 +26,13 @@
     "zod": "^4.5.2"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@techstark/opencv-js": "4.10.0-release.1",
     "@types/node": "^26.6.12",
     "@types/react": "^19.1.12",
     "@types/react-dom": "^19.1.9",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.5.3",
     "typescript": "^5.9.2"
   }
 }

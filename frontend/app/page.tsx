@@ -1,5 +1,6 @@
 'use client';
 
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BRAINROT_CHARACTERS } from "../lib/characters";
 import { warmupClip } from "../lib/clip-match";
@@ -33,6 +34,7 @@ const SCANS: { id: PipelineId; label: string }[] = [
   { id: "grayscale", label: "Gray" },
   { id: "blur", label: "Blur" },
 ];
+const CAMERA_MAX_EDGE = 480;
 
 export default function Page() {
   const [engine, setEngine] = useState<"off" | "loading" | "browser" | "failed">("off");
@@ -41,6 +43,7 @@ export default function Page() {
   const [fileLabel, setFileLabel] = useState("Drop a PNG, JPEG, or WebP");
   const [busy, setBusy] = useState(false);
   const [visionBusy, setVisionBusy] = useState(false);
+  const [cameraBusy, setCameraBusy] = useState(false);
   const [live, setLive] = useState(false);
   const [hasFrame, setHasFrame] = useState(false);
   const [fps, setFps] = useState(0);
@@ -62,10 +65,12 @@ export default function Page() {
   const hasFrameRef = useRef(false);
   const cvReadyRef = useRef(false);
   const streamRef = useRef<MediaStream | null>(null);
+  const cameraRequestRef = useRef(0);
   const rafRef = useRef(0);
   const lastUiRef = useRef(0);
   const lastObjectsRef = useRef(0);
   const inferringRef = useRef(false);
+  const cameraInferenceCountRef = useRef(0);
   const scanRef = useRef(scan);
   scanRef.current = scan;
 
@@ -111,11 +116,13 @@ export default function Page() {
   }, []);
 
   const stopCamera = useCallback(() => {
+    cameraRequestRef.current += 1;
     cancelAnimationFrame(rafRef.current);
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     setLive(false);
     setFps(0);
+    setCameraBusy(false);
   }, []);
 
   const loop = useCallback(() => {
@@ -131,15 +138,19 @@ export default function Page() {
       rafRef.current = requestAnimationFrame(loop);
       return;
     }
-    const scale = Math.min(1, 640 / w);
+    const scale = Math.min(1, CAMERA_MAX_EDGE / w);
     const width = Math.round(w * scale);
     const height = Math.round(h * scale);
     if (!scratchRef.current) {
       scratchRef.current = document.createElement("canvas");
     }
     const scratch = scratchRef.current;
-    scratch.width = width;
-    scratch.height = height;
+    if (scratch.width !== width) {
+      scratch.width = width;
+    }
+    if (scratch.height !== height) {
+      scratch.height = height;
+    }
     const ctx = scratch.getContext("2d", { willReadFrequently: true });
     if (!ctx) {
       rafRef.current = requestAnimationFrame(loop);
@@ -157,8 +168,11 @@ export default function Page() {
       return;
     }
     inferringRef.current = true;
+    const measureInference = process.env.NODE_ENV !== "production" && cameraInferenceCountRef.current < 2;
+    const inferenceStarted = measureInference ? performance.now() : 0;
     const current = scanRef.current;
     void (async () => {
+      let inferenceResult: { elapsedMs: number; model: string } | null = null;
       try {
         if (current === "objects") {
           const now = performance.now();
@@ -176,6 +190,7 @@ export default function Page() {
           }
         } else if (isOpenCvReady()) {
           const processed = await runBrowserPipeline(frame, current);
+          inferenceResult = processed;
           drawToCanvas(canvas, processed.imageData);
           if (current === "faces") {
             detectionsRef.current = processed.detections;
@@ -191,6 +206,25 @@ export default function Page() {
       } catch {
         drawToCanvas(canvas, frame);
       } finally {
+        if (measureInference && inferenceResult) {
+          if (cameraInferenceCountRef.current === 0) {
+            performance.clearMeasures("brainrot-camera-first-frame-e2e");
+            performance.measure("brainrot-camera-first-frame-e2e", {
+              start: inferenceStarted,
+              end: performance.now(),
+            });
+          } else if (cameraInferenceCountRef.current === 1) {
+            performance.clearMarks("brainrot-camera-warm-inference");
+            performance.mark("brainrot-camera-warm-inference", {
+              detail: {
+                elapsedMs: inferenceResult.elapsedMs,
+                model: inferenceResult.model,
+                frameWidth: frame.width,
+              },
+            });
+          }
+          cameraInferenceCountRef.current += 1;
+        }
         inferringRef.current = false;
       }
     })();
@@ -198,6 +232,7 @@ export default function Page() {
   }, []);
 
   async function startCamera() {
+    const requestId = ++cameraRequestRef.current;
     setError("");
     setMatches(null);
     setHybridUrl("");
@@ -206,22 +241,41 @@ export default function Page() {
     setHybridError("");
     stillRef.current = null;
     detectionsRef.current = [];
+    cameraInferenceCountRef.current = 0;
+    setCameraBusy(true);
+    let stream: MediaStream | null = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,
       });
+      if (requestId !== cameraRequestRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
+      }
+      if (requestId !== cameraRequestRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
       }
       setLive(true);
       setHasFrame(false);
       hasFrameRef.current = false;
       rafRef.current = requestAnimationFrame(loop);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Camera permission denied");
+      if (requestId === cameraRequestRef.current) {
+        setError(err instanceof Error ? err.message : "Camera permission denied");
+      } else {
+        stream?.getTracks().forEach((track) => track.stop());
+      }
+    } finally {
+      if (requestId === cameraRequestRef.current) {
+        setCameraBusy(false);
+      }
     }
   }
 
@@ -380,6 +434,9 @@ export default function Page() {
     if (!galleryReady) {
       return "Loading character gallery";
     }
+    if (engine === "loading") {
+      return "Loading OpenCV overlay";
+    }
     if (engine === "browser") {
       return "Ready to match";
     }
@@ -393,85 +450,130 @@ export default function Page() {
     <main className="shell" data-sound-played={soundPlayed ? "yes" : "no"}>
       <header className="top">
         <div>
-          <p className="kicker">brainrot-matcher</p>
-          <h1>Which brainrot character is this?</h1>
-          <p className="lede">
-            Point a camera or drop a photo. Analyze matches clothes, hair, and vibe to the
-            costume — not your face — then save a free on-device sticker of you as that mascot.
-          </p>
+          <div className="brand-kicker">
+            <p className="kicker">Brainrot match lab</p>
+            <Image
+              className="brand-scanner"
+              src="/brainrot-scanner.png"
+              alt=""
+              aria-hidden="true"
+              width={72}
+              height={72}
+            />
+          </div>
+          <h1>Find your brainrot double.</h1>
+          <p className="lede">Match the outfit and silhouette, not your face.</p>
         </div>
-        <div className={`status ${galleryReady ? "ok" : ""}`}>
+        <div className={`status ${galleryReady ? "ok" : ""}`} role="status" aria-live="polite">
           <strong>{status}</strong>
-          {galleryReady ? `${BRAINROT_CHARACTERS.length} characters loaded` : "Fetching gallery…"}
-          {live ? <span> · ~{fps} fps</span> : null}
+          <span>
+            {galleryReady ? `${BRAINROT_CHARACTERS.length} characters ready` : "Preparing the roster…"}
+          </span>
         </div>
       </header>
 
-      <div className="grid">
-        <section className="panel">
-          <h2>Input</h2>
-          <div className="live-row">
+      <div className="lab-layout">
+        <section className="scan-section" aria-labelledby="scan-title">
+          <div className="section-heading">
+            <h2 id="scan-title">Your scan</h2>
+            <span className={`scan-status ${live ? "is-live" : ""}`}>
+              {live ? `Camera live · ${fps} fps` : hasFrame ? "Photo ready" : "Waiting for a photo"}
+            </span>
+          </div>
+          <div className={`stage ${hasFrame ? "has-frame" : ""}`} aria-busy={cameraBusy}>
+            <video ref={videoRef} playsInline muted hidden />
+            <canvas ref={canvasRef} className={hasFrame ? "show" : "hide"} />
+            {!hasFrame ? (
+              <p className="stage-message" aria-live="polite">
+                {cameraBusy
+                  ? "Approve camera access in your browser."
+                  : live
+                    ? "Waiting for the first frame…"
+                    : "Your camera or photo will appear here."}
+              </p>
+            ) : null}
+          </div>
+        </section>
+
+        <section className="controls" aria-labelledby="controls-title">
+          <div className="section-heading">
+            <h2 id="controls-title">Set up the match</h2>
+          </div>
+          <div className="input-actions">
             <button
               className="run secondary"
               type="button"
-              onClick={() => (live ? stopCamera() : startCamera())}
+              onClick={() => (live || cameraBusy ? stopCamera() : void startCamera())}
             >
-              {live ? "Stop camera" : "Start live camera"}
+              {cameraBusy ? "Cancel camera request" : live ? "Stop camera" : "Start camera"}
             </button>
           </div>
-          <label className="file">
+          <label className="file" htmlFor="photo-input">
             <input
+              id="photo-input"
+              className="file-input"
               type="file"
               accept="image/png,image/jpeg,image/webp,image/bmp"
-              hidden
               disabled={live}
               onChange={(event) => void onPickFile(event.target.files?.[0] ?? null)}
             />
-            {live ? "Camera is live — hit Analyze on a pose" : fileLabel}
+            {live ? "Camera is live" : fileLabel === "Drop a PNG, JPEG, or WebP" ? "Choose a photo" : fileLabel}
           </label>
 
-          <p className="scan-label">OpenCV scan overlay</p>
-          <div className="scans">
-            {SCANS.map((item) => (
-              <label key={item.id}>
-                <input
-                  type="radio"
-                  name="scan"
-                  value={item.id}
-                  checked={scan === item.id}
-                  onChange={() => {
-                    setScan(item.id);
-                    if (item.id !== "objects") {
-                      void loadCv();
-                    } else {
-                      void ensureNanoDet().catch(() => undefined);
-                    }
-                  }}
-                />
-                {item.label}
-              </label>
-            ))}
+          <fieldset className="scan-options">
+            <legend>Scan overlay</legend>
+            <div className="scans">
+              {SCANS.map((item) => (
+                <label key={item.id}>
+                  <input
+                    type="radio"
+                    name="scan"
+                    value={item.id}
+                    checked={scan === item.id}
+                    onChange={() => {
+                      setScan(item.id);
+                      if (item.id !== "objects") {
+                        void loadCv();
+                      } else {
+                        void ensureNanoDet().catch(() => undefined);
+                      }
+                    }}
+                  />
+                  {item.label}
+                </label>
+              ))}
+            </div>
+            <p className="hint">
+              {engine === "loading"
+                ? "Loading OpenCV overlay…"
+                : engine === "failed"
+                  ? "OpenCV overlay unavailable; matching still works."
+                  : "Optional image processing preview."}
+            </p>
+          </fieldset>
+
+          <div className="match-controls">
+            <button
+              className="run"
+              type="button"
+              onClick={() => void analyze()}
+              disabled={busy || !hasFrame || !galleryReady}
+            >
+              {busy ? "Analyzing…" : "Analyze match"}
+            </button>
+            <button
+              className="run quiet"
+              type="button"
+              onClick={() => void askAi()}
+              disabled={visionBusy || busy || !matches}
+            >
+              {visionBusy ? "Reranking with AI…" : "Ask AI to rerank"}
+            </button>
+            <p className="hint">
+              On-device matching is free. AI reranking uses Gateway credits.
+            </p>
           </div>
 
-          <button
-            className="run"
-            type="button"
-            onClick={() => void analyze()}
-            disabled={busy || !hasFrame || !galleryReady}
-          >
-            {busy ? "Analyzing…" : "Analyze match"}
-          </button>
-          <button
-            className="run quiet"
-            type="button"
-            onClick={() => void askAi()}
-            disabled={visionBusy || busy || !matches}
-          >
-            {visionBusy ? "Asking AI…" : "Ask AI to rerank"}
-          </button>
-          <p className="hint">
-            Analyze is free and on-device. AI rerank uses your Gateway credits and is rate limited.
-          </p>
           <button
             className="sound-toggle"
             type="button"
@@ -485,35 +587,36 @@ export default function Page() {
               }
             }}
           >
-            {soundOn ? "Sound on · sting + Italian chant" : "Sound off"}
+            {soundOn ? "Sound on · match sting and chant" : "Sound off"}
           </button>
-          {error ? <p className="error">{error}</p> : null}
-        </section>
-
-        <section className="panel">
-          <h2>Scan</h2>
-          <div className="stage">
-            <video ref={videoRef} playsInline muted hidden />
-            <canvas ref={canvasRef} className={hasFrame ? "show" : "hide"} />
-            {!hasFrame ? <p className="lede">Start the camera or drop a still.</p> : null}
-          </div>
+          {error ? <p className="error" role="alert">{error}</p> : null}
         </section>
       </div>
 
       {top ? (
-        <section className="panel match-panel" data-sound={soundOn ? "on" : "off"} data-weak={weak ? "yes" : "no"}>
-          <h2>Match</h2>
+        <section
+          className="match-panel"
+          aria-labelledby="match-title"
+          data-sound={soundOn ? "on" : "off"}
+          data-weak={weak ? "yes" : "no"}
+        >
+          <div className="section-heading match-heading">
+            <h2 id="match-title">Closest match</h2>
+            {weak ? <span className="match-caveat">Low confidence</span> : null}
+          </div>
           <div className="match-hero">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={top.character.image} alt={top.character.name} />
+            <Image
+              src={top.character.image}
+              alt={top.character.name}
+              width={360}
+              height={360}
+              sizes="(max-width: 640px) 42vw, 220px"
+            />
             <div>
               <p className="kicker">{top.character.origin}</p>
               <h3>{top.character.name}</h3>
               <p className="percent">{top.percent}%</p>
               <p className="lede">{top.character.blurb}</p>
-              {weak ? (
-                <p className="weak">Closest vibe in the roster — not a confident costume lock.</p>
-              ) : null}
               <p className="meta why">
                 {top.reasons.map((reason) => (
                   <span key={reason}>{reason}</span>
@@ -564,8 +667,13 @@ export default function Page() {
                       playMatchComplete(row.character);
                     }}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={row.character.image} alt="" />
+                    <Image
+                      src={row.character.image}
+                      alt=""
+                      width={64}
+                      height={64}
+                      sizes="48px"
+                    />
                     <span>
                       {row.character.name}
                       <small>{row.percent}%</small>
@@ -575,13 +683,13 @@ export default function Page() {
               ))}
             </ol>
           ) : null}
-          {hybridError ? <p className="error">{hybridError}</p> : null}
+          {hybridError ? <p className="error" role="alert">{hybridError}</p> : null}
           {hybridUrl ? (
             <div className="hybrid">
               <p className="kicker">
                 {hybridKind === "ai" ? "AI brew" : "Free sticker"} · you as {hybridName}
               </p>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {/* eslint-disable-next-line @next/next/no-img-element -- Generated blob/data URLs have runtime dimensions. */}
               <img src={hybridUrl} alt={`${hybridName} mashup`} />
               <a className="download" href={hybridUrl} download={`${hybridName || "brainrot"}-mashup.png`}>
                 Download mashup
@@ -591,9 +699,11 @@ export default function Page() {
         </section>
       ) : null}
 
-      <section className="panel roster">
-        <h2>Roster</h2>
-        <p className="lede">Tap a character to hear the sting and original Italian chant.</p>
+      <section className="roster" aria-labelledby="roster-title">
+        <div className="section-heading">
+          <h2 id="roster-title">Character roster</h2>
+          <p className="lede">Play any character’s sting and chant.</p>
+        </div>
         <ul className="roster-grid">
           {BRAINROT_CHARACTERS.map((character) => (
             <li key={character.id}>
@@ -605,8 +715,13 @@ export default function Page() {
                   playMatchComplete(character);
                 }}
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={character.image} alt="" />
+                <Image
+                  src={character.image}
+                  alt=""
+                  width={240}
+                  height={240}
+                  sizes="(max-width: 640px) 28vw, 120px"
+                />
                 <span>{character.name}</span>
               </button>
             </li>
