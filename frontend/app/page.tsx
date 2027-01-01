@@ -67,6 +67,8 @@ export default function Page() {
   const [liveMaskLoading, setLiveMaskLoading] = useState(false);
   const [liveMaskHasFace, setLiveMaskHasFace] = useState(false);
   const [liveMaskError, setLiveMaskError] = useState("");
+  const [selectedLiveFilterId, setSelectedLiveFilterId] = useState(BRAINROT_CHARACTERS[0].id);
+  const [liveFilterLoadingId, setLiveFilterLoadingId] = useState("");
   const [hasFrame, setHasFrame] = useState(false);
   const [fps, setFps] = useState(0);
   const [error, setError] = useState("");
@@ -83,6 +85,8 @@ export default function Page() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const liveMaskRef = useRef<LiveMaskController | null>(null);
   const liveMaskRequestRef = useRef(0);
+  const liveFilterRequestRef = useRef(0);
+  const selectedLiveFilterRef = useRef(selectedLiveFilterId);
   const lastLiveMaskInferenceRef = useRef(0);
   const liveMaskHasFaceRef = useRef(false);
   const scratchRef = useRef<HTMLCanvasElement | null>(null);
@@ -99,6 +103,10 @@ export default function Page() {
   const cameraInferenceCountRef = useRef(0);
   const scanRef = useRef(scan);
   scanRef.current = scan;
+  selectedLiveFilterRef.current = selectedLiveFilterId;
+  const selectedLiveFilter =
+    BRAINROT_CHARACTERS.find((character) => character.id === selectedLiveFilterId) ??
+    BRAINROT_CHARACTERS[0];
 
   const loadCv = useCallback(() => {
     if (cvReadyRef.current || engine === "browser") {
@@ -144,6 +152,7 @@ export default function Page() {
   const stopCamera = useCallback(() => {
     cameraRequestRef.current += 1;
     liveMaskRequestRef.current += 1;
+    liveFilterRequestRef.current += 1;
     cancelAnimationFrame(rafRef.current);
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
@@ -155,6 +164,7 @@ export default function Page() {
     setLiveMaskLoading(false);
     setLiveMaskHasFace(false);
     setLiveMaskError("");
+    setLiveFilterLoadingId("");
     setFps(0);
     setCameraBusy(false);
   }, []);
@@ -223,7 +233,7 @@ export default function Page() {
         liveMaskHasFaceRef.current = false;
         setLiveMaskOn(false);
         setLiveMaskHasFace(false);
-        setLiveMaskError(err instanceof Error ? err.message : "The live mask stopped unexpectedly.");
+        setLiveMaskError(err instanceof Error ? err.message : "The live filter stopped unexpectedly.");
       }
     }
     if (inferringRef.current) {
@@ -347,6 +357,7 @@ export default function Page() {
   async function toggleLiveMask() {
     if (liveMaskRef.current) {
       liveMaskRequestRef.current += 1;
+      liveFilterRequestRef.current += 1;
       liveMaskRef.current.dispose();
       liveMaskRef.current = null;
       liveMaskHasFaceRef.current = false;
@@ -364,7 +375,17 @@ export default function Page() {
     setLiveMaskError("");
     try {
       const { createLiveMaskController } = await import("../lib/live-mask");
-      const controller = await createLiveMaskController();
+      const requestedFilterId = selectedLiveFilterRef.current;
+      const controller = await createLiveMaskController(requestedFilterId);
+      if (requestId !== liveMaskRequestRef.current || !streamRef.current) {
+        controller.dispose();
+        return;
+      }
+      let loadedFilterId = requestedFilterId;
+      while (loadedFilterId !== selectedLiveFilterRef.current) {
+        loadedFilterId = selectedLiveFilterRef.current;
+        await controller.setCharacter(loadedFilterId);
+      }
       if (requestId !== liveMaskRequestRef.current || !streamRef.current) {
         controller.dispose();
         return;
@@ -381,6 +402,30 @@ export default function Page() {
     } finally {
       if (requestId === liveMaskRequestRef.current) {
         setLiveMaskLoading(false);
+      }
+    }
+  }
+
+  async function chooseLiveFilter(characterId: string) {
+    selectedLiveFilterRef.current = characterId;
+    setSelectedLiveFilterId(characterId);
+    setLiveMaskError("");
+    const controller = liveMaskRef.current;
+    if (!controller) {
+      return;
+    }
+
+    const requestId = ++liveFilterRequestRef.current;
+    setLiveFilterLoadingId(characterId);
+    try {
+      await controller.setCharacter(characterId);
+    } catch (err) {
+      if (requestId === liveFilterRequestRef.current) {
+        setLiveMaskError(err instanceof Error ? err.message : "Could not load this character filter.");
+      }
+    } finally {
+      if (requestId === liveFilterRequestRef.current) {
+        setLiveFilterLoadingId("");
       }
     }
   }
@@ -585,7 +630,7 @@ export default function Page() {
             <span className={`scan-status ${live ? "is-live" : ""}`}>
               {live
                 ? liveMaskOn
-                  ? "Live mask"
+                  ? "Live filter"
                   : `Camera live · ${fps} fps`
                 : hasFrame
                   ? "Photo ready"
@@ -619,6 +664,35 @@ export default function Page() {
             >
               {cameraBusy ? "Cancel camera request" : live ? "Stop camera" : "Start camera"}
             </button>
+            <fieldset className="live-filter-picker">
+              <legend>Choose a brainrot filter</legend>
+              <div className="live-filter-list" role="group" aria-label="Brainrot character filters">
+                {BRAINROT_CHARACTERS.map((character) => (
+                  <button
+                    className="live-filter-option"
+                    key={character.id}
+                    type="button"
+                    aria-label={`Use ${character.name} filter`}
+                    aria-pressed={selectedLiveFilterId === character.id}
+                    aria-busy={liveFilterLoadingId === character.id}
+                    onClick={() => void chooseLiveFilter(character.id)}
+                  >
+                    <Image
+                      className="live-filter-image"
+                      src={character.image}
+                      alt=""
+                      width={52}
+                      height={52}
+                      unoptimized
+                    />
+                    <span>{character.name}</span>
+                  </button>
+                ))}
+              </div>
+              <p className="hint" id="live-filter-description">
+                Selected: {selectedLiveFilter.name}. The roster art becomes the face sticker.
+              </p>
+            </fieldset>
             <button
               className="run secondary"
               type="button"
@@ -627,17 +701,23 @@ export default function Page() {
               disabled={!live || liveMaskLoading}
               onClick={() => void toggleLiveMask()}
             >
-              {liveMaskLoading ? "Loading live mask…" : liveMaskOn ? "Turn off live mask" : "Try live mask"}
+              {liveMaskLoading
+                ? "Loading live filter…"
+                : liveMaskOn
+                  ? "Turn off live filter"
+                  : "Try live filter"}
             </button>
             <p className="hint live-mask-status" aria-live="polite" aria-atomic="true">
               {!live
-                ? "Start the camera to try the on-device 3D mask."
+                ? "Start the camera to try the on-device character sticker."
                 : liveMaskLoading
-                  ? "Loading the mask engine on this device…"
+                  ? "Loading the face tracker and selected art…"
+                  : liveFilterLoadingId
+                    ? `Loading ${selectedLiveFilter.name}…`
                   : liveMaskOn
                     ? liveMaskHasFace
-                      ? "Mask is tracking your face."
-                      : "Mask is on. Move into the camera view."
+                      ? `${selectedLiveFilter.name} is tracking your face.`
+                      : "Filter is on. Move into the camera view."
                     : "Camera frames stay on this device."}
             </p>
             {liveMaskError ? <p className="error" role="alert">{liveMaskError}</p> : null}

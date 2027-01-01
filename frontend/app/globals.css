@@ -287,6 +287,84 @@ h1 {
   margin: 0;
 }
 
+.live-filter-picker {
+  min-width: 0;
+  margin: 8px 0 2px;
+  padding: 0;
+  border: 0;
+}
+
+.live-filter-picker legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.live-filter-list {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 2px 3px 8px;
+  scroll-snap-type: x mandatory;
+  scrollbar-color: var(--line) transparent;
+}
+
+.live-filter-option {
+  display: grid;
+  flex: 0 0 72px;
+  min-height: 84px;
+  align-content: start;
+  justify-items: center;
+  gap: 5px;
+  padding: 5px 3px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+  scroll-snap-align: start;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.live-filter-option:hover {
+  background: var(--soft-violet);
+}
+
+.live-filter-option:active {
+  transform: scale(0.97);
+}
+
+.live-filter-option[aria-pressed="true"] {
+  border-color: var(--violet);
+  background: var(--soft-violet);
+  color: var(--ink);
+}
+
+.live-filter-image {
+  width: 52px;
+  height: 52px;
+  border: 2px solid rgba(37, 34, 63, 0.12);
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.live-filter-option[aria-pressed="true"] .live-filter-image {
+  border-color: var(--violet);
+}
+
+.live-filter-option span {
+  display: -webkit-box;
+  overflow: hidden;
+  max-width: 66px;
+  min-height: 25px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .file {
   position: relative;
   display: grid;
