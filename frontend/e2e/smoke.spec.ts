@@ -140,6 +140,12 @@ test("camera permission denial shows the photo-upload fallback", async ({ page }
   await expect(page.locator("#photo-input")).toBeEnabled();
 });
 
+test("sound off disables roster audio playback", async ({ page }) => {
+  await page.goto("/");
+  await page.locator(".sound-toggle").click();
+  await expect(page.locator(".roster-play").first()).toBeDisabled();
+});
+
 test("blends a selected roster character into the tracked camera face", async ({ page }) => {
   test.setTimeout(60_000);
   const localModelRequests: string[] = [];
@@ -180,6 +186,18 @@ test("blends a selected roster character into the tracked camera face", async ({
     ),
   ).toEqual([]);
   const preview = page.locator(".stage canvas");
+  const previewCoversStage = () => preview.evaluate((canvas: HTMLCanvasElement) => {
+    const stage = canvas.parentElement;
+    const bounds = canvas.getBoundingClientRect();
+    return (
+      stage !== null &&
+      Math.abs(bounds.width - stage.clientWidth) <= 1 &&
+      Math.abs(bounds.height - stage.clientHeight) <= 1
+    );
+  });
+  expect(await previewCoversStage()).toBe(true);
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(await previewCoversStage()).toBe(true);
   const unmaskedPreview = await preview.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
   await page.getByRole("button", { name: "Try live filter" }).click();
   await expect(page.getByRole("button", { name: "Turn off live filter" })).toBeVisible({

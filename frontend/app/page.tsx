@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BRAINROT_CHARACTERS } from "../lib/characters";
+import { BRAINROT_CHARACTERS, type BrainrotCharacter } from "../lib/characters";
 import { warmupClip } from "../lib/clip-match";
 import { detectForMatch, detectObjectsOverlay } from "../lib/detect-match";
 import { generateHybrid } from "../lib/hybrid";
@@ -27,6 +27,11 @@ import {
 import { paintDetections } from "../lib/overlay";
 import type { LiveMaskController } from "../lib/live-mask";
 import type { Detection } from "../lib/types";
+import { CharacterRoster } from "../components/brainrot/character-roster";
+import { LiveFilterPicker } from "../components/brainrot/live-filter-picker";
+import { MatchPanel } from "../components/brainrot/match-panel";
+import { ErrorMessage } from "../components/ui/error-message";
+import { SectionHeading } from "../components/ui/section-heading";
 
 const SCANS: { id: PipelineId; label: string }[] = [
   { id: "faces", label: "Faces" },
@@ -36,6 +41,11 @@ const SCANS: { id: PipelineId; label: string }[] = [
   { id: "blur", label: "Blur" },
 ];
 const CAMERA_MAX_EDGE = 320;
+
+function playCharacterAudio(character: BrainrotCharacter) {
+  void unlockMatchAudio();
+  playMatchComplete(character);
+}
 
 function cameraErrorMessage(error: unknown): string {
   const name = error instanceof DOMException ? error.name : "";
@@ -629,8 +639,7 @@ export default function Page() {
 
       <div className="lab-layout">
         <section className="scan-section" aria-labelledby="scan-title">
-          <div className="section-heading">
-            <h2 id="scan-title">Your scan</h2>
+          <SectionHeading id="scan-title" title="Your scan">
             <span className={`scan-status ${live ? "is-live" : ""}`}>
               {live
                 ? liveMaskOn
@@ -640,7 +649,7 @@ export default function Page() {
                   ? "Photo ready"
                   : "Waiting for a photo"}
             </span>
-          </div>
+          </SectionHeading>
           <div className={`stage ${hasFrame ? "has-frame" : ""}`} aria-busy={cameraBusy}>
             <video ref={videoRef} playsInline muted hidden />
             <canvas ref={canvasRef} className={hasFrame ? "show" : "hide"} />
@@ -657,9 +666,7 @@ export default function Page() {
         </section>
 
         <section className="controls" aria-labelledby="controls-title">
-          <div className="section-heading">
-            <h2 id="controls-title">Set up the match</h2>
-          </div>
+          <SectionHeading id="controls-title" title="Set up the match" />
           <div className="input-actions">
             <button
               className="run secondary"
@@ -668,35 +675,11 @@ export default function Page() {
             >
               {cameraBusy ? "Cancel camera request" : live ? "Stop camera" : "Start camera"}
             </button>
-            <fieldset className="live-filter-picker">
-              <legend>Choose a brainrot filter</legend>
-              <div className="live-filter-list" role="group" aria-label="Brainrot character filters">
-                {BRAINROT_CHARACTERS.map((character) => (
-                  <button
-                    className="live-filter-option"
-                    key={character.id}
-                    type="button"
-                    aria-label={`Use ${character.name} filter`}
-                    aria-pressed={selectedLiveFilterId === character.id}
-                    aria-busy={liveFilterLoadingId === character.id}
-                    onClick={() => void chooseLiveFilter(character.id)}
-                  >
-                    <Image
-                      className="live-filter-image"
-                      src={character.image}
-                      alt=""
-                      width={52}
-                      height={52}
-                      unoptimized
-                    />
-                    <span>{character.name}</span>
-                  </button>
-                ))}
-              </div>
-              <p className="hint" id="live-filter-description">
-                Selected: {selectedLiveFilter.name}. Its art blends into your tracked face.
-              </p>
-            </fieldset>
+            <LiveFilterPicker
+              selectedCharacter={selectedLiveFilter}
+              loadingCharacterId={liveFilterLoadingId}
+              onSelect={(characterId) => void chooseLiveFilter(characterId)}
+            />
             <button
               className="run secondary"
               type="button"
@@ -724,7 +707,7 @@ export default function Page() {
                       : "Filter is on. Move into the camera view."
                     : "Camera frames stay on this device."}
             </p>
-            {liveMaskError ? <p className="error" role="alert">{liveMaskError}</p> : null}
+            {liveMaskError ? <ErrorMessage message={liveMaskError} /> : null}
           </div>
           <label className="file" htmlFor="photo-input">
             <input
@@ -807,145 +790,35 @@ export default function Page() {
           >
             {soundOn ? "Sound on · match sting and chant" : "Sound off"}
           </button>
-          {error ? <p className="error" role="alert">{error}</p> : null}
+          {error ? <ErrorMessage message={error} /> : null}
         </section>
       </div>
 
       {top ? (
-        <section
-          className="match-panel"
-          aria-labelledby="match-title"
-          data-sound={soundOn ? "on" : "off"}
-          data-weak={weak ? "yes" : "no"}
-        >
-          <div className="section-heading match-heading">
-            <h2 id="match-title">Closest match</h2>
-            {weak ? <span className="match-caveat">Low confidence</span> : null}
-          </div>
-          <div className="match-hero">
-            <Image
-              src={top.character.image}
-              alt={top.character.name}
-              width={360}
-              height={360}
-              sizes="(max-width: 640px) 42vw, 220px"
-            />
-            <div>
-              <p className="kicker">{top.character.origin}</p>
-              <h3>{top.character.name}</h3>
-              <p className="percent">{top.percent}%</p>
-              <p className="lede">{top.character.blurb}</p>
-              <p className="meta why">
-                {top.reasons.map((reason) => (
-                  <span key={reason}>{reason}</span>
-                ))}
-              </p>
-              {scanNote ? <p className="meta">{scanNote}</p> : null}
-              <div className="match-actions">
-                <button
-                  className="replay"
-                  type="button"
-                  data-chant={top.character.id}
-                  disabled={!soundOn}
-                  onClick={() => {
-                    void unlockMatchAudio();
-                    setSoundPlayed(playMatchComplete(top.character));
-                  }}
-                >
-                  Replay {top.character.name}
-                </button>
-                <button
-                  className="replay"
-                  type="button"
-                  disabled={hybridBusy || !hasFrame}
-                  onClick={() => void makeSticker(top.character.id)}
-                >
-                  {hybridBusy && hybridKind !== "ai" ? "Making sticker…" : `Free sticker · ${top.character.name}`}
-                </button>
-                <button
-                  className="replay secondary"
-                  type="button"
-                  disabled={hybridBusy || !hasFrame}
-                  onClick={() => void brewPaid(top.character.id)}
-                >
-                  {hybridBusy && hybridKind === "ai" ? "Brewing…" : "Brew AI hybrid (credits)"}
-                </button>
-              </div>
-            </div>
-          </div>
-          {rest && rest.length > 0 ? (
-            <ol className="runners">
-              {rest.map((row) => (
-                <li key={row.character.id}>
-                  <button
-                    type="button"
-                    className="runner-play"
-                    onClick={() => {
-                      void unlockMatchAudio();
-                      playMatchComplete(row.character);
-                    }}
-                  >
-                    <Image
-                      src={row.character.image}
-                      alt=""
-                      width={64}
-                      height={64}
-                      sizes="48px"
-                    />
-                    <span>
-                      {row.character.name}
-                      <small>{row.percent}%</small>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ol>
-          ) : null}
-          {hybridError ? <p className="error" role="alert">{hybridError}</p> : null}
-          {hybridUrl ? (
-            <div className="hybrid">
-              <p className="kicker">
-                {hybridKind === "ai" ? "AI brew" : "Free sticker"} · you as {hybridName}
-              </p>
-              {/* eslint-disable-next-line @next/next/no-img-element -- Generated blob/data URLs have runtime dimensions. */}
-              <img src={hybridUrl} alt={`${hybridName} mashup`} />
-              <a className="download" href={hybridUrl} download={`${hybridName || "brainrot"}-mashup.png`}>
-                Download mashup
-              </a>
-            </div>
-          ) : null}
-        </section>
+        <MatchPanel
+          match={{ top, runners: rest ?? [], weak, scanNote }}
+          soundOn={soundOn}
+          hasFrame={hasFrame}
+          hybrid={{
+            busy: hybridBusy,
+            kind: hybridKind,
+            error: hybridError,
+            url: hybridUrl,
+            name: hybridName,
+          }}
+          actions={{
+            onReplayTop: (character) => {
+              void unlockMatchAudio();
+              setSoundPlayed(playMatchComplete(character));
+            },
+            onReplayRunner: playCharacterAudio,
+            onMakeSticker: (characterId) => void makeSticker(characterId),
+            onBrewPaid: (characterId) => void brewPaid(characterId),
+          }}
+        />
       ) : null}
 
-      <section className="roster" aria-labelledby="roster-title">
-        <div className="section-heading">
-          <h2 id="roster-title">Character roster</h2>
-          <p className="lede">Play any character’s sting and chant.</p>
-        </div>
-        <ul className="roster-grid">
-          {BRAINROT_CHARACTERS.map((character) => (
-            <li key={character.id}>
-              <button
-                type="button"
-                className="roster-play"
-                onClick={() => {
-                  void unlockMatchAudio();
-                  playMatchComplete(character);
-                }}
-              >
-                <Image
-                  src={character.image}
-                  alt=""
-                  width={240}
-                  height={240}
-                  sizes="(max-width: 640px) 28vw, 120px"
-                />
-                <span>{character.name}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <CharacterRoster soundOn={soundOn} onPlay={playCharacterAudio} />
     </main>
   );
 }

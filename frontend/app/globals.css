@@ -198,9 +198,11 @@ h1 {
 
 .stage canvas {
   display: block;
-  max-width: calc(100% - 24px);
-  max-height: min(68vh, 520px);
-  object-fit: contain;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .stage canvas.hide {
@@ -732,6 +734,20 @@ h1 {
   outline-offset: 2px;
 }
 
+.roster-play-label,
+.roster-source {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.roster-source {
+  display: inline-flex;
+  margin-top: 5px;
+  color: var(--violet);
+  text-underline-offset: 2px;
+}
+
 .roster .lede {
   font-size: 14px;
 }
@@ -781,10 +797,6 @@ h1 {
   .stage {
     min-height: clamp(250px, 74vw, 390px);
     border-radius: 18px;
-  }
-
-  .stage canvas {
-    max-height: 58vh;
   }
 
   .match-panel {
