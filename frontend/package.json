@@ -18,11 +18,13 @@
     "eval:self": "python3 scripts/self_match.py"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "1.5.0",
     "ai": "^7.0.84",
     "botid": "^1.5.11",
     "next": "16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "three": "0.188.0",
     "zod": "^4.5.2"
   },
   "devDependencies": {
@@ -31,6 +33,7 @@
     "@types/node": "^26.6.12",
     "@types/react": "^19.1.12",
     "@types/react-dom": "^19.1.9",
+    "@types/three": "^0.188.0",
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.5.3",
     "typescript": "^5.9.2"
