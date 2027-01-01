@@ -36,6 +36,23 @@ const SCANS: { id: PipelineId; label: string }[] = [
 ];
 const CAMERA_MAX_EDGE = 320;
 
+function cameraErrorMessage(error: unknown): string {
+  const name = error instanceof DOMException ? error.name : "";
+  switch (name) {
+    case "NotAllowedError":
+    case "SecurityError":
+      return "Camera access was blocked. Allow it in your browser settings, or choose a photo.";
+    case "NotFoundError":
+      return "No camera was found. Choose a photo instead.";
+    case "NotReadableError":
+      return "The camera is in use or unavailable. Close other camera apps and try again, or choose a photo.";
+    case "OverconstrainedError":
+      return "This camera cannot use the requested settings. Try another camera or choose a photo.";
+    default:
+      return "Could not start the camera. Try again or choose a photo.";
+  }
+}
+
 export default function Page() {
   const [engine, setEngine] = useState<"off" | "loading" | "browser" | "failed">("off");
   const [galleryReady, setGalleryReady] = useState(false);
@@ -269,7 +286,7 @@ export default function Page() {
       rafRef.current = requestAnimationFrame(loop);
     } catch (err) {
       if (requestId === cameraRequestRef.current) {
-        setError(err instanceof Error ? err.message : "Camera permission denied");
+        setError(cameraErrorMessage(err));
       } else {
         stream?.getTracks().forEach((track) => track.stop());
       }
