@@ -3,6 +3,10 @@ import { BRAINROT_CHARACTERS } from "./characters";
 
 const WASM_PATH = "/mediapipe/wasm";
 const LANDMARKER_PATH = "/models/face_landmarker.task";
+const FACE_CONTOUR = [
+  10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
+  152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+];
 
 export type LiveMaskController = {
   canvas: HTMLCanvasElement;
@@ -53,7 +57,9 @@ export async function createLiveMaskController(
 
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
-  if (!context) {
+  const artCanvas = document.createElement("canvas");
+  const artContext = artCanvas.getContext("2d");
+  if (!context || !artContext) {
     landmarker.close();
     throw new Error("Canvas is unavailable, so the live filter cannot start.");
   }
@@ -72,8 +78,11 @@ export async function createLiveMaskController(
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
+        artCanvas.width = width;
+        artCanvas.height = height;
       }
       context.clearRect(0, 0, width, height);
+      artContext.clearRect(0, 0, width, height);
 
       const frameTimestamp = Math.max(timestamp, lastTimestamp + 1);
       const result = landmarker.detectForVideo(video, frameTimestamp);
@@ -85,55 +94,71 @@ export async function createLiveMaskController(
       const chin = landmarks?.[152];
       const leftEye = landmarks?.[33];
       const rightEye = landmarks?.[263];
-      if (!left || !right || !forehead || !chin || !leftEye || !rightEye) {
+      if (!left || !right || !forehead || !chin || !leftEye || !rightEye || !landmarks) {
         return false;
       }
 
-      const faceWidth = Math.hypot(
-        (right.x - left.x) * width,
-        (right.y - left.y) * height,
-      );
-      const faceHeight = Math.hypot(
-        (chin.x - forehead.x) * width,
-        (chin.y - forehead.y) * height,
-      );
-      if (faceWidth < 12 || faceHeight < 12) {
-        return false;
-      }
-
-      const centerX = ((left.x + right.x) / 2) * width;
-      const centerY = ((forehead.y + chin.y) / 2) * height;
       const angle = Math.atan2(
         (rightEye.y - leftEye.y) * height,
         (rightEye.x - leftEye.x) * width,
       );
-      const stickerSize = Math.max(faceWidth * 1.28, faceHeight * 0.92);
-      const radius = stickerSize * 0.035;
+      const centerX = ((left.x + right.x) / 2) * width;
+      const centerY = ((forehead.y + chin.y) / 2) * height;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const contour = FACE_CONTOUR.map((index) => {
+        const point = landmarks[index];
+        if (!point) {
+          return null;
+        }
+        const dx = point.x * width - centerX;
+        const dy = point.y * height - centerY;
+        return { x: dx * cos + dy * sin, y: -dx * sin + dy * cos };
+      });
+      if (contour.some((point) => point === null)) {
+        return false;
+      }
 
-      context.save();
-      context.translate(centerX, centerY);
-      context.rotate(angle);
-      context.beginPath();
-      context.roundRect(-stickerSize / 2, -stickerSize / 2, stickerSize, stickerSize, radius);
-      context.clip();
-      context.drawImage(
-        characterImage,
-        -stickerSize / 2,
-        -stickerSize / 2,
-        stickerSize,
-        stickerSize,
-      );
-      context.restore();
+      const points = contour.filter((point) => point !== null);
+      const minX = Math.min(...points.map((point) => point.x));
+      const maxX = Math.max(...points.map((point) => point.x));
+      const minY = Math.min(...points.map((point) => point.y));
+      const maxY = Math.max(...points.map((point) => point.y));
+      const faceWidth = maxX - minX;
+      const faceHeight = maxY - minY;
+      if (faceWidth < 12 || faceHeight < 12) {
+        return false;
+      }
 
-      context.save();
-      context.translate(centerX, centerY);
-      context.rotate(angle);
-      context.beginPath();
-      context.roundRect(-stickerSize / 2, -stickerSize / 2, stickerSize, stickerSize, radius);
-      context.lineWidth = Math.max(2, width * 0.006);
-      context.strokeStyle = "#fff";
-      context.stroke();
-      context.restore();
+      const drawFaceContour = (target: CanvasRenderingContext2D) => {
+        target.beginPath();
+        const first = points[0];
+        const last = points[points.length - 1];
+        target.moveTo((first.x + last.x) / 2, (first.y + last.y) / 2);
+        for (let index = 0; index < points.length; index += 1) {
+          const current = points[index];
+          const next = points[(index + 1) % points.length];
+          target.quadraticCurveTo(
+            current.x,
+            current.y,
+            (current.x + next.x) / 2,
+            (current.y + next.y) / 2,
+          );
+        }
+        target.closePath();
+      };
+
+      artContext.save();
+      artContext.translate(centerX, centerY);
+      artContext.rotate(angle);
+      drawFaceContour(artContext);
+      artContext.clip();
+      artContext.drawImage(characterImage, minX, minY, faceWidth, faceHeight);
+      artContext.restore();
+
+      context.filter = `blur(${Math.max(1, faceWidth * 0.012)}px)`;
+      context.drawImage(artCanvas, 0, 0);
+      context.filter = "none";
       return true;
     },
     async setCharacter(nextCharacterId) {
