@@ -36,7 +36,7 @@ Author: Whoisbraks
 License: CC0 1.0; this is a resized Commons preview.
 Source: https://commons.wikimedia.org/wiki/File:Environmental_portrait.jpg
 SHA-256: c41fa22511bb62991f66ad7dae18ce02c11ef2dea55d124d9269c944cb3ccc69
-Face box: 222, 420, 105, 118
+Face box: 235, 248, 90, 140
 
 Natural-light close-up portrait
 Author: Scott James Reeves
@@ -51,6 +51,13 @@ License: CC0 1.0; this is a resized Commons preview.
 Source: https://commons.wikimedia.org/wiki/File:Amrit_Kashyap.jpg
 SHA-256: 6665f228d77cd51ce81cbc5a64cc407812a64b8350a0e478a70a590f6a1a45ce
 Face box: 153, 105, 215, 300
+
+Elderly Man; Full Face (MET 37.14.52)
+Authors: Albert Southworth and Josiah Johnson Hawes (Southworth & Hawes)
+License: CC0 1.0; this is a resized Commons preview.
+Source: https://commons.wikimedia.org/wiki/File:-Elderly_Man;_Full_Face-_MET_37.14.52.jpg
+SHA-256: fa6043e92d49e2f997a8b349610327768a41d3dcf672699e8a286f9dacb9d3b3
+Face box: 153, 111, 180, 226
 
 License links:
 CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/

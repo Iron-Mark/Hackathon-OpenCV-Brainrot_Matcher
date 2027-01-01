@@ -22,6 +22,7 @@ const cameraStyleFixtures = [
   "environmental-portrait.jpg",
   "natural-light-closeup.jpg",
   "glasses-portrait.jpg",
+  "elderly-man-met.jpg",
 ].map((file) => ({
   url: `/__e2e/${file}`,
   buffer: readFileSync(resolve(process.cwd(), "e2e", "fixtures", file)),
@@ -263,7 +264,7 @@ test("camera runs real YuNet inference and reports its measured timing", async (
 });
 
 test("benchmarks YuNet across camera-style portraits and input widths", async ({ page }) => {
-  test.setTimeout(360_000);
+  test.setTimeout(420_000);
   await page.goto("/");
 
   const results = await page.evaluate(async () => {
@@ -348,7 +349,7 @@ test("benchmarks YuNet across camera-style portraits and input widths", async ({
         {
           name: "environmental-portrait",
           url: "/__e2e/environmental-portrait.jpg",
-          face: { x: 222, y: 420, w: 105, h: 118 },
+          face: { x: 235, y: 248, w: 90, h: 140 },
         },
         {
           name: "natural-light-closeup",
@@ -359,6 +360,11 @@ test("benchmarks YuNet across camera-style portraits and input widths", async ({
           name: "glasses-portrait",
           url: "/__e2e/glasses-portrait.jpg",
           face: { x: 153, y: 105, w: 215, h: 300 },
+        },
+        {
+          name: "elderly-man-met",
+          url: "/__e2e/elderly-man-met.jpg",
+          face: { x: 153, y: 111, w: 180, h: 226 },
         },
       ].map((portrait) => ({
         ...portrait,
@@ -547,7 +553,7 @@ test("benchmarks YuNet across camera-style portraits and input widths", async ({
   });
 
   console.log(`[bench] YuNet benchmark, 5 warm samples per case: ${JSON.stringify(results)}`);
-  expect(results).toHaveLength(45);
+  expect(results).toHaveLength(48);
   expect(results.every((result) => result.medianInferenceMs > 0)).toBe(true);
   expect(results.every((result) => result.hitSamples + result.misses === 5)).toBe(true);
   expect(
