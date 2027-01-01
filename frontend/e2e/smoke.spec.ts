@@ -606,6 +606,11 @@ test("benchmarks YuNet across camera-style portraits and input widths", async ({
   expect(results.every((result) => result.hitSamples + result.misses === 5)).toBe(true);
   expect(
     results
+      .filter((result) => result.portrait !== "candid-portrait-bw")
+      .every((result) => result.medianUnmatchedDetections === 0),
+  ).toBe(true);
+  expect(
+    results
       .filter(
         (result) =>
           result.portrait === "astronaut" ||
@@ -621,6 +626,15 @@ test("benchmarks YuNet across camera-style portraits and input widths", async ({
         (result) =>
           result.portrait === "franz-abt-profile" &&
           result.condition !== "low-light-with-occlusion",
+      )
+      .every((result) => result.hitSamples === 5),
+  ).toBe(true);
+  expect(
+    results
+      .filter(
+        (result) =>
+          result.portrait === "franz-abt-profile" &&
+          result.condition === "low-light-with-occlusion",
       )
       .every((result) => result.hitSamples === 5),
   ).toBe(true);
