@@ -13,6 +13,11 @@ export type CharacterTheme = {
 export type BrainrotCharacter = {
   id: string;
   name: string;
+  sourcePage?: string;
+  audioSource?: {
+    label: string;
+    url: string;
+  };
   origin: string;
   blurb: string;
   image: string;
@@ -25,6 +30,7 @@ export const BRAINROT_CHARACTERS: BrainrotCharacter[] = [
   {
     id: "tralalero-tralala",
     name: "Tralalero Tralala",
+    sourcePage: "https://italian-brainrot.org/characters/tralalero-tralala",
     origin: "Italian · Jan 2025",
     blurb: "Three-legged blue shark in Nike sneakers. The mascot that started the wave.",
     image: "/models/brainrot/tralalero-tralala",
@@ -44,6 +50,7 @@ export const BRAINROT_CHARACTERS: BrainrotCharacter[] = [
   {
     id: "tung-tung-tung-sahur",
     name: "Tung Tung Tung Sahur",
+    sourcePage: "https://italian-brainrot.org/characters/tung-tung-tung-sahur",
     origin: "Indonesian · Feb 2025",
     blurb: "Wooden night-patrol spirit with a bat. “Tung tung tung” is the sahur drum.",
     image: "/models/brainrot/tung-tung-tung-sahur",
@@ -63,6 +70,7 @@ export const BRAINROT_CHARACTERS: BrainrotCharacter[] = [
   {
     id: "bombardiro-crocodilo",
     name: "Bombardiro Crocodilo",
+    sourcePage: "https://italian-brainrot.org/characters/bombardiro-crocodilo",
     origin: "Italian · Feb 2025",
     blurb: "Crocodile-headed twin-prop bomber. Aerial chaos, crocodile grin.",
     image: "/models/brainrot/bombardiro-crocodilo",
@@ -82,6 +90,7 @@ export const BRAINROT_CHARACTERS: BrainrotCharacter[] = [
   {
     id: "bombombini-gusini",
     name: "Bombombini Gusini",
+    sourcePage: "https://italian-brainrot.org/characters/bombombini-gusini",
     origin: "Italian",
     blurb: "Goose fused with fighter-jet wings. Bombardiro’s loud aerial cousin.",
     image: "/models/brainrot/bombombini-gusini",
@@ -101,6 +110,7 @@ export const BRAINROT_CHARACTERS: BrainrotCharacter[] = [
   {
     id: "brr-brr-patapim",
     name: "Brr Brr Patapim",
+    sourcePage: "https://italian-brainrot.org/characters/brr-brr-patapim",
     origin: "Italian",
     blurb: "Proboscis-monkey / tree hybrid. The poetic forest elder of the roster.",
     image: "/models/brainrot/brr-brr-patapim",
@@ -120,6 +130,7 @@ export const BRAINROT_CHARACTERS: BrainrotCharacter[] = [
   {
     id: "lirili-larila",
     name: "Lirilì Larilà",
+    sourcePage: "https://italian-brainrot.org/characters/lirili-larila",
     origin: "Italian",
     blurb: "Bipedal cactus-elephant in slip-on sandals. Desert walker, alleged timekeeper.",
     image: "/models/brainrot/lirili-larila",
@@ -139,6 +150,7 @@ export const BRAINROT_CHARACTERS: BrainrotCharacter[] = [
   {
     id: "cappuccino-assassino",
     name: "Cappuccino Assassino",
+    sourcePage: "https://italian-brainrot.org/characters/cappuccino-assassino",
     origin: "Italian",
     blurb: "Takeaway coffee cup with arms, legs, and dual katanas. Cafe ninja.",
     image: "/models/brainrot/cappuccino-assassino",
@@ -158,6 +170,7 @@ export const BRAINROT_CHARACTERS: BrainrotCharacter[] = [
   {
     id: "ballerina-cappuccina",
     name: "Ballerina Cappuccina",
+    sourcePage: "https://italian-brainrot.org/characters/ballerina-cappuccina",
     origin: "Italian",
     blurb: "Tutu, pointe shoes, cappuccino-mug head. The pirouette that hit late-night TV.",
     image: "/models/brainrot/ballerina-cappuccina",
@@ -177,6 +190,7 @@ export const BRAINROT_CHARACTERS: BrainrotCharacter[] = [
   {
     id: "chimpanzini-bananini",
     name: "Chimpanzini Bananini",
+    sourcePage: "https://italian-brainrot.org/characters/chimpanzini-bananini",
     origin: "Italian",
     blurb: "Chimpanzee with a banana for a body. Tagged “indestructible” in the lore.",
     image: "/models/brainrot/chimpanzini-bananini",
@@ -196,6 +210,7 @@ export const BRAINROT_CHARACTERS: BrainrotCharacter[] = [
   {
     id: "boneca-ambalabu",
     name: "Boneca Ambalabu",
+    sourcePage: "https://italian-brainrot.org/characters/boneca-ambalabu",
     origin: "Indonesian · Feb 2025",
     blurb: "Frog fused to a tire, walking on human legs. Beach underdog.",
     image: "/models/brainrot/boneca-ambalabu",
@@ -215,6 +230,7 @@ export const BRAINROT_CHARACTERS: BrainrotCharacter[] = [
   {
     id: "trippi-troppi",
     name: "Trippi Troppi",
+    sourcePage: "https://italian-brainrot.org/characters/trippi-troppi",
     origin: "Italian",
     blurb: "Often a cat with a shrimp body (sometimes a fish-headed bear). Sea gremlin.",
     image: "/models/brainrot/trippi-troppi",
@@ -234,6 +250,7 @@ export const BRAINROT_CHARACTERS: BrainrotCharacter[] = [
   {
     id: "frigo-camelo",
     name: "Frigo Camelo",
+    sourcePage: "https://italian-brainrot.org/characters/frigo-camelo",
     origin: "Italian",
     blurb: "Camel built around a refrigerator. Cold storage, desert stance.",
     image: "/models/brainrot/frigo-camelo",
@@ -253,6 +270,10 @@ export const BRAINROT_CHARACTERS: BrainrotCharacter[] = [
   {
     id: "giraffa-celeste",
     name: "Giraffa Celeste",
+    audioSource: {
+      label: "Listen to credited release on YouTube",
+      url: "https://www.youtube.com/watch?v=lJjX-vE7kvE",
+    },
     origin: "Italian",
     blurb: "Sky-blue giraffe hybrid. Long neck, pastel brainrot paladin.",
     image: "/models/brainrot/giraffa-celeste",
@@ -272,6 +293,7 @@ export const BRAINROT_CHARACTERS: BrainrotCharacter[] = [
   {
     id: "udin-din-din-dun",
     name: "Udin Din Din Dun",
+    sourcePage: "https://italian-brainrot.org/characters/udin-din-din-din-dun",
     origin: "Italian",
     blurb: "Round absurdist mascot from the same TTS nursery-rhyme wave.",
     image: "/models/brainrot/udin-din-din-dun",
@@ -291,6 +313,10 @@ export const BRAINROT_CHARACTERS: BrainrotCharacter[] = [
   {
     id: "ecco-cavallo-virtuoso",
     name: "Ecco Cavallo Virtuoso",
+    audioSource: {
+      label: "Listen to independent song on YouTube",
+      url: "https://www.youtube.com/watch?v=glYmxToo97g",
+    },
     origin: "Italian",
     blurb: "Virtuoso horse of the roster. Gallop, drama, fake-Italian opera energy.",
     image: "/models/brainrot/ecco-cavallo-virtuoso",
@@ -310,6 +336,10 @@ export const BRAINROT_CHARACTERS: BrainrotCharacter[] = [
   {
     id: "frulli-frulla",
     name: "Frulli Frulla",
+    audioSource: {
+      label: "Listen to credited release on YouTube",
+      url: "https://www.youtube.com/watch?v=lVgWVzKig_o",
+    },
     origin: "Italian",
     blurb: "Soft-edged hybrid from the mid-wave character mill.",
     image: "/models/brainrot/frulli-frulla",
