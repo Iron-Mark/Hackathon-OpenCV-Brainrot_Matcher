@@ -22,6 +22,8 @@ const cameraStyleFixtures = [
   "environmental-portrait.jpg",
   "natural-light-closeup.jpg",
   "glasses-portrait.jpg",
+  "elderly-man-met.jpg",
+  "franz-abt-profile.jpg",
 ].map((file) => ({
   url: `/__e2e/${file}`,
   buffer: readFileSync(resolve(process.cwd(), "e2e", "fixtures", file)),
@@ -263,10 +265,23 @@ test("camera runs real YuNet inference and reports its measured timing", async (
 });
 
 test("benchmarks YuNet across camera-style portraits and input widths", async ({ page }) => {
-  test.setTimeout(360_000);
+  test.setTimeout(420_000);
   await page.goto("/");
 
   const results = await page.evaluate(async () => {
+    type BenchmarkCondition = {
+      name: string;
+      scale: number;
+      offsetX: number;
+      brightness: number;
+      occlusion?: { top: number; height: number };
+    };
+    type BenchmarkPortrait = {
+      name: string;
+      url: string;
+      face: { x: number; y: number; w: number; h: number };
+      conditions: BenchmarkCondition[];
+    };
     type FaceDetection = {
       score: number;
       box: { x: number; y: number; w: number; h: number };
@@ -298,13 +313,13 @@ test("benchmarks YuNet across camera-style portraits and input widths", async ({
       worker.postMessage({ type: "init" });
     });
 
-    const astronautConditions = [
+    const astronautConditions: BenchmarkCondition[] = [
       { name: "reference", scale: 1, offsetX: 0, brightness: 1 },
       { name: "small", scale: 0.62, offsetX: 0, brightness: 1 },
       { name: "off-center", scale: 1, offsetX: 140, brightness: 1 },
       { name: "low-light", scale: 1, offsetX: 0, brightness: 0.35 },
     ];
-    const portraits = [
+    const portraits: BenchmarkPortrait[] = [
       {
         name: "astronaut",
         url: "/__e2e/astronaut.png",
@@ -348,7 +363,7 @@ test("benchmarks YuNet across camera-style portraits and input widths", async ({
         {
           name: "environmental-portrait",
           url: "/__e2e/environmental-portrait.jpg",
-          face: { x: 222, y: 420, w: 105, h: 118 },
+          face: { x: 235, y: 248, w: 90, h: 140 },
         },
         {
           name: "natural-light-closeup",
@@ -360,9 +375,39 @@ test("benchmarks YuNet across camera-style portraits and input widths", async ({
           url: "/__e2e/glasses-portrait.jpg",
           face: { x: 153, y: 105, w: 215, h: 300 },
         },
+        {
+          name: "elderly-man-met",
+          url: "/__e2e/elderly-man-met.jpg",
+          face: { x: 153, y: 111, w: 180, h: 226 },
+        },
+        {
+          name: "franz-abt-profile",
+          url: "/__e2e/franz-abt-profile.jpg",
+          face: { x: 70, y: 42, w: 142, h: 176 },
+        },
       ].map((portrait) => ({
         ...portrait,
-        conditions: [{ name: "camera-photo", scale: 1, offsetX: 0, brightness: 1 }],
+        conditions:
+          portrait.name === "franz-abt-profile"
+            ? [
+                { name: "camera-photo", scale: 1, offsetX: 0, brightness: 1 },
+                { name: "low-light", scale: 1, offsetX: 0, brightness: 0.28 },
+                {
+                  name: "lower-face-occlusion",
+                  scale: 1,
+                  offsetX: 0,
+                  brightness: 1,
+                  occlusion: { top: 0.62, height: 0.32 },
+                },
+                {
+                  name: "low-light-with-occlusion",
+                  scale: 1,
+                  offsetX: 0,
+                  brightness: 0.28,
+                  occlusion: { top: 0.62, height: 0.32 },
+                },
+              ]
+            : [{ name: "camera-photo", scale: 1, offsetX: 0, brightness: 1 }],
       })),
     ];
     const intersectionOverUnion = (
@@ -439,6 +484,15 @@ test("benchmarks YuNet across camera-style portraits and input widths", async ({
             w: baseFace.w * condition.scale,
             h: baseFace.h * condition.scale,
           };
+          if (condition.occlusion) {
+            fixtureContext.fillStyle = "#676b70";
+            fixtureContext.fillRect(
+              face.x - face.w * 0.05,
+              face.y + face.h * condition.occlusion.top,
+              face.w * 1.1,
+              face.h * condition.occlusion.height,
+            );
+          }
 
           for (const width of [640, 480, 320]) {
             const canvas = document.createElement("canvas");
@@ -547,9 +601,14 @@ test("benchmarks YuNet across camera-style portraits and input widths", async ({
   });
 
   console.log(`[bench] YuNet benchmark, 5 warm samples per case: ${JSON.stringify(results)}`);
-  expect(results).toHaveLength(45);
+  expect(results).toHaveLength(60);
   expect(results.every((result) => result.medianInferenceMs > 0)).toBe(true);
   expect(results.every((result) => result.hitSamples + result.misses === 5)).toBe(true);
+  expect(
+    results
+      .filter((result) => result.portrait !== "candid-portrait-bw")
+      .every((result) => result.medianUnmatchedDetections === 0),
+  ).toBe(true);
   expect(
     results
       .filter(
@@ -558,6 +617,24 @@ test("benchmarks YuNet across camera-style portraits and input widths", async ({
           result.portrait === "mae-jemison" ||
           result.portrait === "marsha-ivins" ||
           result.portrait === "sally-ride",
+      )
+      .every((result) => result.hitSamples === 5),
+  ).toBe(true);
+  expect(
+    results
+      .filter(
+        (result) =>
+          result.portrait === "franz-abt-profile" &&
+          result.condition !== "low-light-with-occlusion",
+      )
+      .every((result) => result.hitSamples === 5),
+  ).toBe(true);
+  expect(
+    results
+      .filter(
+        (result) =>
+          result.portrait === "franz-abt-profile" &&
+          result.condition === "low-light-with-occlusion",
       )
       .every((result) => result.hitSamples === 5),
   ).toBe(true);

@@ -75,7 +75,7 @@ async function ensureYuNet() {
   }
   const bytes = new Uint8Array(await res.arrayBuffer());
   cv.FS.writeFile("/yunet.onnx", bytes);
-  detector = new cv.FaceDetectorYN("/yunet.onnx", "", new cv.Size(320, 320), 0.7, 0.3, 5000);
+  detector = new cv.FaceDetectorYN("/yunet.onnx", "", new cv.Size(320, 320), 0.55, 0.3, 5000);
 }
 
 function process(imageData, pipeline) {
