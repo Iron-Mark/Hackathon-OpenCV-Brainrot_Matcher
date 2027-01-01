@@ -140,7 +140,7 @@ test("camera permission denial shows the photo-upload fallback", async ({ page }
   await expect(page.locator("#photo-input")).toBeEnabled();
 });
 
-test("loads a roster character sticker and tracks it over a camera face", async ({ page }) => {
+test("blends a selected roster character into the tracked camera face", async ({ page }) => {
   test.setTimeout(60_000);
   const localModelRequests: string[] = [];
   page.on("request", (request) => {
@@ -188,9 +188,52 @@ test("loads a roster character sticker and tracks it over a camera face", async 
   await expect(page.locator(".live-mask-status")).toContainText("Tralalero Tralala is tracking your face.", {
     timeout: 30_000,
   });
-  await expect
-    .poll(() => preview.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL()))
-    .not.toBe(unmaskedPreview);
+  const blendCheck = await page.evaluate(async (beforeUrl) => {
+    const loadImage = (src: string) =>
+      new Promise<HTMLImageElement>((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = reject;
+        image.src = src;
+      });
+    const [before, after] = await Promise.all([
+      loadImage(beforeUrl),
+      loadImage(document.querySelector<HTMLCanvasElement>(".stage canvas")!.toDataURL()),
+    ]);
+    const compare = document.createElement("canvas");
+    compare.width = before.width;
+    compare.height = before.height;
+    const context = compare.getContext("2d", { willReadFrequently: true });
+    if (!context) {
+      throw new Error("Could not compare camera frames");
+    }
+    context.drawImage(before, 0, 0);
+    const original = context.getImageData(0, 0, compare.width, compare.height).data;
+    context.clearRect(0, 0, compare.width, compare.height);
+    context.drawImage(after, 0, 0);
+    const filtered = context.getImageData(0, 0, compare.width, compare.height).data;
+    let changed = 0;
+    for (let index = 0; index < original.length; index += 4) {
+      if (
+        Math.abs(original[index] - filtered[index]) +
+          Math.abs(original[index + 1] - filtered[index + 1]) +
+          Math.abs(original[index + 2] - filtered[index + 2]) >
+        18
+      ) {
+        changed += 1;
+      }
+    }
+    return {
+      changedPixelRatio: changed / (compare.width * compare.height),
+      outsideFaceUnchanged:
+        original[0] === filtered[0] &&
+        original[1] === filtered[1] &&
+        original[2] === filtered[2],
+    };
+  }, unmaskedPreview);
+  expect(blendCheck.changedPixelRatio).toBeGreaterThan(0.01);
+  expect(blendCheck.changedPixelRatio).toBeLessThan(0.5);
+  expect(blendCheck.outsideFaceUnchanged).toBe(true);
   expect(localModelRequests).toContain("/models/face_landmarker.task");
   expect(localModelRequests).toContain("/models/brainrot/tralalero-tralala");
   expect(localModelRequests).toContain("/mediapipe/wasm/vision_wasm_internal.js");

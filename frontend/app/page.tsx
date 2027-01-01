@@ -223,7 +223,11 @@ export default function Page() {
         }
         const context = canvas.getContext("2d");
         if (liveMaskHasFaceRef.current && context) {
+          context.save();
+          context.globalAlpha = 0.48;
+          context.globalCompositeOperation = "soft-light";
           context.drawImage(liveMask.canvas, 0, 0, width, height);
+          context.restore();
         }
         rafRef.current = requestAnimationFrame(loop);
         return;
@@ -690,7 +694,7 @@ export default function Page() {
                 ))}
               </div>
               <p className="hint" id="live-filter-description">
-                Selected: {selectedLiveFilter.name}. The roster art becomes the face sticker.
+                Selected: {selectedLiveFilter.name}. Its art blends into your tracked face.
               </p>
             </fieldset>
             <button
