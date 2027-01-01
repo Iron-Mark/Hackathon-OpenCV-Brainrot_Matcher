@@ -53,6 +53,9 @@ test.beforeEach(async ({ context }) => {
   await context.route("**/__e2e/astronaut.png", (route) =>
     route.fulfill({ status: 200, contentType: "image/png", body: astronautFixture }),
   );
+  await context.route("**/models/brainrot/**", (route) =>
+    route.fulfill({ status: 200, contentType: "image/png", body: astronautFixture }),
+  );
   for (const fixture of nasaPortraitFixtures) {
     await context.route(`**${fixture.url}`, (route) =>
       route.fulfill({ status: 200, contentType: "image/jpeg", body: fixture.buffer }),
@@ -137,13 +140,13 @@ test("camera permission denial shows the photo-upload fallback", async ({ page }
   await expect(page.locator("#photo-input")).toBeEnabled();
 });
 
-test("loads the local 3D mask and renders it over a camera face", async ({ page }) => {
+test("loads a roster character sticker and tracks it over a camera face", async ({ page }) => {
   test.setTimeout(60_000);
   const localModelRequests: string[] = [];
   page.on("request", (request) => {
     if (
       request.url().includes("/models/face_landmarker.task") ||
-      request.url().includes("/models/original-brainrot-mask-v4.glb") ||
+      request.url().includes("/models/brainrot/") ||
       request.url().includes("/mediapipe/wasm/")
     ) {
       localModelRequests.push(new URL(request.url()).pathname);
@@ -171,25 +174,35 @@ test("loads the local 3D mask and renders it over a camera face", async ({ page 
 
   await page.getByRole("button", { name: "Start camera" }).click();
   await expect(page.locator(".scan-status")).toContainText("Camera live", { timeout: 15_000 });
-  expect(localModelRequests).toEqual([]);
+  expect(
+    localModelRequests.filter(
+      (path) => path === "/models/face_landmarker.task" || path.startsWith("/mediapipe/wasm/"),
+    ),
+  ).toEqual([]);
   const preview = page.locator(".stage canvas");
   const unmaskedPreview = await preview.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
-  await page.getByRole("button", { name: "Try live mask" }).click();
-  await expect(page.getByRole("button", { name: "Turn off live mask" })).toBeVisible({
+  await page.getByRole("button", { name: "Try live filter" }).click();
+  await expect(page.getByRole("button", { name: "Turn off live filter" })).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.locator(".live-mask-status")).toContainText("Mask is tracking your face.", {
+  await expect(page.locator(".live-mask-status")).toContainText("Tralalero Tralala is tracking your face.", {
     timeout: 30_000,
   });
   await expect
     .poll(() => preview.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL()))
     .not.toBe(unmaskedPreview);
   expect(localModelRequests).toContain("/models/face_landmarker.task");
-  expect(localModelRequests).toContain("/models/original-brainrot-mask-v4.glb");
+  expect(localModelRequests).toContain("/models/brainrot/tralalero-tralala");
   expect(localModelRequests).toContain("/mediapipe/wasm/vision_wasm_internal.js");
   expect(localModelRequests).toContain("/mediapipe/wasm/vision_wasm_internal.wasm");
+  const secondFilter = page.getByRole("button", { name: "Use Tung Tung Tung Sahur filter" });
+  await secondFilter.click();
+  await expect(secondFilter).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".live-mask-status")).toContainText(
+    "Tung Tung Tung Sahur is tracking your face.",
+  );
   await page.getByRole("button", { name: "Stop camera" }).click();
-  await expect(page.getByRole("button", { name: "Try live mask" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Try live filter" })).toBeDisabled();
 });
 
 for (const cameraFailure of [
