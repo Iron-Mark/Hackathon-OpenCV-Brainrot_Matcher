@@ -358,7 +358,7 @@ test("benchmarks YuNet across camera-style portraits and input widths", async ({
         {
           name: "candid-portrait-bw",
           url: "/__e2e/candid-portrait-bw.jpg",
-          face: { x: 508, y: 124, w: 270, h: 296 },
+          face: { x: 420, y: 110, w: 340, h: 350 },
         },
         {
           name: "environmental-portrait",
@@ -604,11 +604,7 @@ test("benchmarks YuNet across camera-style portraits and input widths", async ({
   expect(results).toHaveLength(60);
   expect(results.every((result) => result.medianInferenceMs > 0)).toBe(true);
   expect(results.every((result) => result.hitSamples + result.misses === 5)).toBe(true);
-  expect(
-    results
-      .filter((result) => result.portrait !== "candid-portrait-bw")
-      .every((result) => result.medianUnmatchedDetections === 0),
-  ).toBe(true);
+  expect(results.every((result) => result.medianUnmatchedDetections === 0)).toBe(true);
   expect(
     results
       .filter(
@@ -636,6 +632,11 @@ test("benchmarks YuNet across camera-style portraits and input widths", async ({
           result.portrait === "franz-abt-profile" &&
           result.condition === "low-light-with-occlusion",
       )
+      .every((result) => result.hitSamples === 5),
+  ).toBe(true);
+  expect(
+    results
+      .filter((result) => result.portrait === "candid-portrait-bw")
       .every((result) => result.hitSamples === 5),
   ).toBe(true);
 });
