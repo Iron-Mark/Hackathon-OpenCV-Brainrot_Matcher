@@ -30,7 +30,7 @@ License: CC BY-SA 3.0 Unported; resized from the Commons preview and retained
 under the same license.
 Source: https://commons.wikimedia.org/wiki/File:Candid_Portrait_(29710819).jpeg
 SHA-256: 9bbae76c69928488c35b3b1753b4d2d245209af523f2f838abcecb478726c3e9
-Face box: 508, 124, 270, 296
+Face box: 420, 110, 340, 350
 
 Environmental portrait
 Author: Whoisbraks
