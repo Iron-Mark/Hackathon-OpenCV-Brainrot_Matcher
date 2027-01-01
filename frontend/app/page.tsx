@@ -25,6 +25,7 @@ import {
   runBrowserPipeline,
 } from "../lib/opencv-browser";
 import { paintDetections } from "../lib/overlay";
+import type { LiveMaskController } from "../lib/live-mask";
 import type { Detection } from "../lib/types";
 
 const SCANS: { id: PipelineId; label: string }[] = [
@@ -62,6 +63,10 @@ export default function Page() {
   const [visionBusy, setVisionBusy] = useState(false);
   const [cameraBusy, setCameraBusy] = useState(false);
   const [live, setLive] = useState(false);
+  const [liveMaskOn, setLiveMaskOn] = useState(false);
+  const [liveMaskLoading, setLiveMaskLoading] = useState(false);
+  const [liveMaskHasFace, setLiveMaskHasFace] = useState(false);
+  const [liveMaskError, setLiveMaskError] = useState("");
   const [hasFrame, setHasFrame] = useState(false);
   const [fps, setFps] = useState(0);
   const [error, setError] = useState("");
@@ -76,6 +81,10 @@ export default function Page() {
   const [hybridError, setHybridError] = useState("");
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const liveMaskRef = useRef<LiveMaskController | null>(null);
+  const liveMaskRequestRef = useRef(0);
+  const lastLiveMaskInferenceRef = useRef(0);
+  const liveMaskHasFaceRef = useRef(false);
   const scratchRef = useRef<HTMLCanvasElement | null>(null);
   const stillRef = useRef<ImageData | null>(null);
   const detectionsRef = useRef<Detection[]>([]);
@@ -134,10 +143,18 @@ export default function Page() {
 
   const stopCamera = useCallback(() => {
     cameraRequestRef.current += 1;
+    liveMaskRequestRef.current += 1;
     cancelAnimationFrame(rafRef.current);
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
+    liveMaskRef.current?.dispose();
+    liveMaskRef.current = null;
+    liveMaskHasFaceRef.current = false;
     setLive(false);
+    setLiveMaskOn(false);
+    setLiveMaskLoading(false);
+    setLiveMaskHasFace(false);
+    setLiveMaskError("");
     setFps(0);
     setCameraBusy(false);
   }, []);
@@ -179,6 +196,35 @@ export default function Page() {
     if (!hasFrameRef.current) {
       hasFrameRef.current = true;
       setHasFrame(true);
+    }
+    const liveMask = liveMaskRef.current;
+    if (liveMask) {
+      drawToCanvas(canvas, frame);
+      try {
+        const now = performance.now();
+        if (now - lastLiveMaskInferenceRef.current >= 66) {
+          lastLiveMaskInferenceRef.current = now;
+          liveMaskHasFaceRef.current = liveMask.render(video, now, width, height);
+          setLiveMaskHasFace(liveMaskHasFaceRef.current);
+          if (now - lastUiRef.current > 500) {
+            lastUiRef.current = now;
+            setFps(15);
+          }
+        }
+        const context = canvas.getContext("2d");
+        if (liveMaskHasFaceRef.current && context) {
+          context.drawImage(liveMask.canvas, 0, 0, width, height);
+        }
+        rafRef.current = requestAnimationFrame(loop);
+        return;
+      } catch (err) {
+        liveMask.dispose();
+        liveMaskRef.current = null;
+        liveMaskHasFaceRef.current = false;
+        setLiveMaskOn(false);
+        setLiveMaskHasFace(false);
+        setLiveMaskError(err instanceof Error ? err.message : "The live mask stopped unexpectedly.");
+      }
     }
     if (inferringRef.current) {
       rafRef.current = requestAnimationFrame(loop);
@@ -257,6 +303,7 @@ export default function Page() {
     setHybridName("");
     setHybridKind("");
     setHybridError("");
+    setLiveMaskError("");
     stillRef.current = null;
     detectionsRef.current = [];
     cameraInferenceCountRef.current = 0;
@@ -293,6 +340,47 @@ export default function Page() {
     } finally {
       if (requestId === cameraRequestRef.current) {
         setCameraBusy(false);
+      }
+    }
+  }
+
+  async function toggleLiveMask() {
+    if (liveMaskRef.current) {
+      liveMaskRequestRef.current += 1;
+      liveMaskRef.current.dispose();
+      liveMaskRef.current = null;
+      liveMaskHasFaceRef.current = false;
+      setLiveMaskOn(false);
+      setLiveMaskHasFace(false);
+      setLiveMaskError("");
+      return;
+    }
+    if (!live || !streamRef.current) {
+      return;
+    }
+
+    const requestId = ++liveMaskRequestRef.current;
+    setLiveMaskLoading(true);
+    setLiveMaskError("");
+    try {
+      const { createLiveMaskController } = await import("../lib/live-mask");
+      const controller = await createLiveMaskController();
+      if (requestId !== liveMaskRequestRef.current || !streamRef.current) {
+        controller.dispose();
+        return;
+      }
+      liveMaskRef.current = controller;
+      lastLiveMaskInferenceRef.current = 0;
+      liveMaskHasFaceRef.current = false;
+      setLiveMaskOn(true);
+      setLiveMaskHasFace(false);
+    } catch (err) {
+      if (requestId === liveMaskRequestRef.current) {
+        setLiveMaskError(err instanceof Error ? err.message : "Could not load the live mask.");
+      }
+    } finally {
+      if (requestId === liveMaskRequestRef.current) {
+        setLiveMaskLoading(false);
       }
     }
   }
@@ -495,7 +583,13 @@ export default function Page() {
           <div className="section-heading">
             <h2 id="scan-title">Your scan</h2>
             <span className={`scan-status ${live ? "is-live" : ""}`}>
-              {live ? `Camera live · ${fps} fps` : hasFrame ? "Photo ready" : "Waiting for a photo"}
+              {live
+                ? liveMaskOn
+                  ? "Live mask"
+                  : `Camera live · ${fps} fps`
+                : hasFrame
+                  ? "Photo ready"
+                  : "Waiting for a photo"}
             </span>
           </div>
           <div className={`stage ${hasFrame ? "has-frame" : ""}`} aria-busy={cameraBusy}>
@@ -525,6 +619,28 @@ export default function Page() {
             >
               {cameraBusy ? "Cancel camera request" : live ? "Stop camera" : "Start camera"}
             </button>
+            <button
+              className="run secondary"
+              type="button"
+              aria-pressed={liveMaskOn}
+              aria-busy={liveMaskLoading}
+              disabled={!live || liveMaskLoading}
+              onClick={() => void toggleLiveMask()}
+            >
+              {liveMaskLoading ? "Loading live mask…" : liveMaskOn ? "Turn off live mask" : "Try live mask"}
+            </button>
+            <p className="hint live-mask-status" aria-live="polite" aria-atomic="true">
+              {!live
+                ? "Start the camera to try the on-device 3D mask."
+                : liveMaskLoading
+                  ? "Loading the mask engine on this device…"
+                  : liveMaskOn
+                    ? liveMaskHasFace
+                      ? "Mask is tracking your face."
+                      : "Mask is on. Move into the camera view."
+                    : "Camera frames stay on this device."}
+            </p>
+            {liveMaskError ? <p className="error" role="alert">{liveMaskError}</p> : null}
           </div>
           <label className="file" htmlFor="photo-input">
             <input

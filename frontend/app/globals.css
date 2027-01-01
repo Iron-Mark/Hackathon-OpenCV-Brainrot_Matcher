@@ -278,6 +278,15 @@ h1 {
   background: var(--soft-violet);
 }
 
+.run.secondary[aria-pressed="true"] {
+  border-color: var(--violet);
+  background: var(--soft-violet);
+}
+
+.input-actions .hint {
+  margin: 0;
+}
+
 .file {
   position: relative;
   display: grid;

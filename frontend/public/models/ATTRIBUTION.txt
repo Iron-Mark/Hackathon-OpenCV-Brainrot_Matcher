@@ -1,0 +1,15 @@
+Original Brainrot Face Mask
+Created for this project in Blender. The character design and added mask details are original.
+`original-brainrot-mask-v2.glb` is the revised version with a sculpted mouth and curved teeth.
+`original-brainrot-mask-v3.glb` adds raised, asymmetric brows for a more expressive face.
+`original-brainrot-mask-v4.glb` adds raised, asymmetric cheek gills.
+The face shell is based on Google's canonical MediaPipe face model:
+https://github.com/google-ai-edge/mediapipe/blob/master/mediapipe/modules/face_geometry/data/canonical_face_model.obj
+MediaPipe source code is Apache-2.0 licensed.
+
+MediaPipe Face Landmarker model
+Source: https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+SHA-256: 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
+Google's MediaPipe maintainers state that published .task bundles may be used and redistributed commercially:
+https://github.com/google-ai-edge/mediapipe/issues/6446
+The bundle does not include a separate license file.

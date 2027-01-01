@@ -137,6 +137,61 @@ test("camera permission denial shows the photo-upload fallback", async ({ page }
   await expect(page.locator("#photo-input")).toBeEnabled();
 });
 
+test("loads the local 3D mask and renders it over a camera face", async ({ page }) => {
+  test.setTimeout(60_000);
+  const localModelRequests: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.url().includes("/models/face_landmarker.task") ||
+      request.url().includes("/models/original-brainrot-mask-v4.glb") ||
+      request.url().includes("/mediapipe/wasm/")
+    ) {
+      localModelRequests.push(new URL(request.url()).pathname);
+    }
+  });
+  await page.goto("/");
+  await page.evaluate(async () => {
+    const image = new Image();
+    image.src = "/__e2e/natural-light-closeup.jpg";
+    await image.decode();
+    const source = document.createElement("canvas");
+    source.width = 320;
+    source.height = 320;
+    const context = source.getContext("2d");
+    if (!context) {
+      throw new Error("Could not create camera fixture");
+    }
+    context.drawImage(image, 0, 0, source.width, source.height);
+    const stream = source.captureStream(30);
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      configurable: true,
+      value: () => Promise.resolve(stream),
+    });
+  });
+
+  await page.getByRole("button", { name: "Start camera" }).click();
+  await expect(page.locator(".scan-status")).toContainText("Camera live", { timeout: 15_000 });
+  expect(localModelRequests).toEqual([]);
+  const preview = page.locator(".stage canvas");
+  const unmaskedPreview = await preview.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  await page.getByRole("button", { name: "Try live mask" }).click();
+  await expect(page.getByRole("button", { name: "Turn off live mask" })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.locator(".live-mask-status")).toContainText("Mask is tracking your face.", {
+    timeout: 30_000,
+  });
+  await expect
+    .poll(() => preview.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL()))
+    .not.toBe(unmaskedPreview);
+  expect(localModelRequests).toContain("/models/face_landmarker.task");
+  expect(localModelRequests).toContain("/models/original-brainrot-mask-v4.glb");
+  expect(localModelRequests).toContain("/mediapipe/wasm/vision_wasm_internal.js");
+  expect(localModelRequests).toContain("/mediapipe/wasm/vision_wasm_internal.wasm");
+  await page.getByRole("button", { name: "Stop camera" }).click();
+  await expect(page.getByRole("button", { name: "Try live mask" })).toBeDisabled();
+});
+
 for (const cameraFailure of [
   {
     name: "not found",
