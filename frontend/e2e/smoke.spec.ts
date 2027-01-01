@@ -130,10 +130,38 @@ test("camera permission denial shows the photo-upload fallback", async ({ page }
   });
 
   await page.getByRole("button", { name: "Start camera" }).click();
-  await expect(page.locator(".error")).toContainText("Permission denied");
+  await expect(page.locator(".error")).toContainText("Allow it in your browser settings");
   await expect(page.getByRole("button", { name: "Start camera" })).toBeEnabled();
   await expect(page.locator("#photo-input")).toBeEnabled();
 });
+
+for (const cameraFailure of [
+  {
+    name: "not found",
+    errorName: "NotFoundError",
+    message: "No camera was found",
+  },
+  {
+    name: "is busy",
+    errorName: "NotReadableError",
+    message: "The camera is in use or unavailable",
+  },
+]) {
+  test(`camera ${cameraFailure.name} gives a photo-upload fallback`, async ({ page }) => {
+    await page.goto("/");
+    await page.evaluate((errorName) => {
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+        configurable: true,
+        value: () => Promise.reject(new DOMException("", errorName)),
+      });
+    }, cameraFailure.errorName);
+
+    await page.getByRole("button", { name: "Start camera" }).click();
+    await expect(page.locator(".error")).toContainText(cameraFailure.message);
+    await expect(page.getByRole("button", { name: "Start camera" })).toBeEnabled();
+    await expect(page.locator("#photo-input")).toBeEnabled();
+  });
+}
 
 test("cancelling a pending camera request stops a stream that resolves late", async ({ page }) => {
   await page.goto("/");
